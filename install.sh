@@ -13,7 +13,14 @@ TMP=/tmp/doti-install
 ETCD=${DOTI_ETC:-/etc/doti}; SHARE=${DOTI_SHARE:-/usr/share/doti}; UPD_BIN=${DOTI_UPDATER:-/usr/sbin/doti-update}   # 测试用
 
 say() { echo "[一点守护] $*"; }
-die() { echo "[一点守护] ✗ $*" >&2; rm -rf "$TMP"; exit 1; }
+# 装不上时匿名告诉服务器卡在哪一步（只有步骤、系统版本、包管理器，不带任何身份；后台发、最多等 8 秒，发不出去不管）
+STEP=sys
+fail_report() {
+	[ "${DOTI_NOREPORT:-}" = 1 ] && return 0
+	os=$(echo "${v:-}" | tr -cd '0-9A-Za-z.-' | cut -c1-16)
+	( wget -q -T 8 -O /dev/null "${LATEST%latest}fail&s=$STEP&os=$os&pm=${PM:-}" ) >/dev/null 2>&1 &
+}
+die() { echo "[一点守护] ✗ $*" >&2; fail_report; rm -rf "$TMP"; exit 1; }
 
 # 升级程序（每日报到、在线升级）：主程序包里带着，装完主程序接着装（缺依赖时和主程序一样联网补；已装的同版本不动，旧的升级到包里这一版）。
 # 装不上不算安装失败：管控程序照常工作、自己每天报到，之后每 6 小时在后台再试着补装
@@ -79,6 +86,7 @@ up=$(cut -d. -f1 /proc/uptime)
 if [ "$up" -lt 120 ]; then say "路由器刚开机，等 $((120 - up)) 秒再开始……"; sleep $((120 - up)); fi
 
 # 3 最新版本号：从首次安装地址的跳转里读出来
+STEP=tag
 rm -rf "$TMP"; mkdir -p "$TMP"; cd "$TMP" || die "建不了临时目录 $TMP"
 tag="${DOTI_TAG:-}"   # DOTI_TAG、DOTI_MIRRORS 测试用
 for i in 1 2 3; do
@@ -93,6 +101,7 @@ if [ "$PM" = apk ]; then FILE="doti-kids-router-$ver-r1.apk"; else FILE="doti-ki
 say "最新版本：$ver（$FILE）"
 
 # 4 下载：几个下载源轮流试，大小对得上 SHA256SUMS 才算
+STEP=download
 get() {   # get 文件名 → 成功返回 0
 	for m in $MIRRORS; do
 		for i in 1 2; do
@@ -176,8 +185,9 @@ if [ "${DOTI_PREINSTALL:-}" = 1 ]; then
 	mkdir -p /etc/doti && (umask 077; printf '%s\n' "${DOTI_ROOTPW:-}" > /etc/doti/preinstall) && chmod 600 /etc/doti/preinstall && say "预装模式：已放预装标记"
 fi
 say "开始安装……"
+STEP=install
 inst "$TMP/$FILE"; r=$?
-[ $r = 2 ] && die "软件源连不上：国内镜像和系统的软件源都连不上，请检查路由器能不能上网，稍后再试"
+[ $r = 2 ] && STEP=feeds && die "软件源连不上：国内镜像和系统的软件源都连不上，请检查路由器能不能上网，稍后再试"
 [ $r = 0 ] || die "安装失败：常见原因是这台路由器的软件源里没有门铃组件 mosquitto-client-nossl，或空间不够（最低 16MB 闪存、64MB 内存，这样的路由器暂不支持）。请把上面的出错信息发给客服（小程序「一点守护」→「联系客服」）"
 # 6 升级程序
 upd_step

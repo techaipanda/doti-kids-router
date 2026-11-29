@@ -22,7 +22,7 @@ import { hexRand, lanAddr, logger, sh } from 'doti.sys';
 import { make as accountMake } from 'doti.account';
 import { collect as envCollect } from 'doti.env';
 
-const VERSION = '2.1.4';
+const VERSION = '2.1.5';
 const CLOCK_FIX = 120;
 const TREND_N = 60, TICK = 10, DT_MAX = 120, REAPPLY = 600, BASE_SAVE = 3600, WANT_ON = 3, WANT_OFF = 6, SEG_JITTER = 90, CONFIRM_TICKS = 3, LIMIT_KBPS = 100;   // LIMIT_KBPS：设置里没带限速时网速时的默认
 const cfg = {
@@ -549,9 +549,11 @@ function register(id, refresh) {
 	const hw = hwHash(), env = envSafe();
 	let uv = '';
 	try { uv = updaterVersion(); } catch (e) { uv = ''; }
+	const why = refresh ? null : readJson(etc('why.json'), null);
 	const r = call(id, 'register', { id: id.id, key: id.key, code: id.code, recode: true, model: trim(fs.readfile(cfg.sys + '/tmp/sysinfo/model') ?? ''),
-		version: VERSION, ...(hw ? { macHash: hw } : {}), updater: uv, ...(env ? { env } : {}) });
+		version: VERSION, ...(hw ? { macHash: hw } : {}), updater: uv, ...(env ? { env } : {}), ...(type(why?.why) == 'string' ? { why: why.why, prev: '' + (why.prev ?? '') } : {}) });
 	if (r?.ok) {
+		if (why) fs.unlink(etc('why.json'));
 		// 编号被别的路由器用了：云端回一个没人用的，还没绑定就改用它（WiFi 名跟着改）；绑定后不改，家长已经认这个名字了
 		if (!refresh && type(r.code) == 'string' && match(r.code, /^[0-9A-F]{4}$/) && r.code != id.code && !length(readJson(etc('parents.json'), null)?.parents ?? []))
 			recode(id, r.code);
@@ -613,6 +615,9 @@ function reopen() {
 	if (bound()) { print(sprintf('%J\n', { ok: false, error: 'BOUND' })); return 1; }
 	ensureDirs();
 	writeText(tmp('claim-from'), '' + mono());
+	writeText(tmp('claim-src'), 'reopen');
+	const ro = readJson(tmp('reopen.json'), null);
+	writeJson(tmp('reopen.json'), { n: (type(ro?.n) == 'int' ? ro.n : 0) + 1, last: now() });
 	log('在路由器后台重新开放家长 WiFi 30 分钟');
 	print(sprintf('%J\n', { ok: true, left: CLAIM_OPEN })); return 0;
 }
@@ -645,17 +650,40 @@ let claimNext = 0;
 // 绑定前诊断（没绑定时每 10 秒更新 /tmp/doti/prebind.json，升级程序报到时带上，帮着查「装好了绑不上」）：
 // 家长 WiFi 起来没（无线状态里它有网卡）、开放还剩几分钟、开放期间连过家长 WiFi 的设备有几台（只数数量，不留 MAC）、
 // 绑定请求来过几次、最近一次失败的错误码（局域网接口记在 claim-stats.json）
-let pbSeen = {};
+// 另外带上（260 绑定漏斗）：后台状态页打开过几次、最近停在哪一步（luci）、「重新开放」点过几次（reopen）、
+// 最近 5 个开放窗口各是怎么开的（安装 / 开机 / 解绑 / 重新开放）、期间连上几台（wins）、最近 3 次绑定失败的错误码（errs）。只有计数、时间和状态
+// 数组最后 n 项（老版 ucode 没有 slice）
+function lastN(a, n) { const o = []; for (let i = length(a) > n ? length(a) - n : 0; i < length(a); i++) push(o, a[i]); return o; }
+let pbSeen = {}, pbWin = null;
+function winNote(open) {
+	const k = trim(fs.readfile(tmp('claim-from')) ?? '') || 'boot';
+	let ws = readJson(tmp('wins.json'), null);
+	if (type(ws) != 'array') ws = [];
+	if (open && pbWin?.k != k) {
+		pbWin = { k, macs: {} };
+		if (ws[length(ws) - 1]?.k != k) {
+			push(ws, { k, src: k == 'boot' ? 'boot' : (trim(fs.readfile(tmp('claim-src')) ?? '') || 'boot'), at: now(), clients: 0 });
+			if (length(ws) > 5) ws = lastN(ws, 5);
+		}
+	}
+	return ws;
+}
 function prebindNote(b, ours, open, m) {
 	let st = null;
 	try { st = json(sh(b.ubus + ' call network.wireless status 2>/dev/null') || 'null'); } catch (e) { st = null; }
 	const secs = map(ours, f => f.sec), ifs = [];
 	if (type(st) == 'object')
 		for (let r in keys(st)) for (let i in st[r]?.interfaces ?? []) if (index(secs, i?.section) >= 0 && i?.ifname) push(ifs, i.ifname);
-	if (open) for (let ifc in ifs) for (let mac in keys(parseStations(sh(sprintf('%s dev %s station dump 2>/dev/null', cfg.iw, shq(ifc)))) ?? {})) pbSeen[mac] = true;
+	const ws = winNote(open);
+	if (open) for (let ifc in ifs) for (let mac in keys(parseStations(sh(sprintf('%s dev %s station dump 2>/dev/null', cfg.iw, shq(ifc)))) ?? {})) { pbSeen[mac] = true; if (pbWin) pbWin.macs[mac] = true; }
+	if (open && pbWin && length(ws) && ws[length(ws) - 1].k == pbWin.k) ws[length(ws) - 1].clients = max(ws[length(ws) - 1].clients ?? 0, length(keys(pbWin.macs)));
+	writeJson(tmp('wins.json'), ws);
 	const cs = readJson(tmp('claim-stats.json'), null), left = +(fs.readfile(tmp('claim-from')) ?? 0) + CLAIM_OPEN - m;
+	const lv = readJson(tmp('luci.json'), null), ro = readJson(tmp('reopen.json'), null);
 	writeJson(tmp('prebind.json'), { up: length(ifs) > 0, openMin: open && left > 0 ? int((left + 59) / 60) : 0, clients: length(keys(pbSeen)),
-		claims: type(cs?.n) == 'int' ? cs.n : 0, err: type(cs?.err) == 'string' ? cs.err : '' });
+		claims: type(cs?.n) == 'int' ? cs.n : 0, err: type(cs?.err) == 'string' ? cs.err : '',
+		errs: type(cs?.errs) == 'array' ? cs.errs : [], wins: map(ws, w => ({ src: w.src, at: w.at, clients: w.clients })),
+		...(type(lv) == 'object' ? { luci: lv } : {}), ...(type(ro) == 'object' ? { reopen: ro } : {}) });
 }
 function claimStep(id) {
 	const m = mono();
@@ -723,6 +751,8 @@ function unbind(remote) {
 	});
 	if (r[1]) { log('解除绑定：拿不到锁'); return 1; }
 	writeText(tmp('claim-from'), '' + mono());
+	writeText(tmp('claim-src'), remote ? 'wipe' : 'unbind');
+	writeJson(etc('why.json'), { why: remote ? 'wipe' : 'unbind', prev: old.code ?? '' });   // 新身份登记时告诉云端为什么换了身份（260 A6）
 	bumpGen();
 	log('已解除绑定并清除数据，新编号 ' + r[0].code);
 	return 0;
@@ -989,6 +1019,15 @@ function rootTempNote() {
 	return (k == 'temp' || k == 'empty') ? ROOT_TEMP_PW : '';
 }
 
+// 后台状态页（LuCI 每 30 秒调一次 doti info）打开过几次：隔 10 分钟以上算新的一次；最近一次停在哪一步（open：两步扫码 / closed：家长 WiFi 已关闭）。
+// 只在没绑定时记，随绑定前诊断报上去（260 A1、A2）
+function luciNote(x) {
+	if (x.parents > 0 || !exists(tmp(''))) return;
+	const t = now(), v = readJson(tmp('luci.json'), null), o = type(v) == 'object' ? v : { n: 0, first: t, last: 0 };
+	if (t - (o.last ?? 0) > 600) o.n = (type(o.n) == 'int' ? o.n : 0) + 1;
+	o.last = t; o.step = x.claimLeft > 0 ? 'open' : 'closed';
+	writeJson(tmp('luci.json'), o);
+}
 // 基本状态（路由器管理页 LuCI 只读显示用）：不含设备 ID、密钥、密码（rootTemp 是公开的临时默认密码）
 function info() {
 	const id = readJson(etc('identity.json'), null) ?? {}, st = fs.stat(tmp('status.json'));
@@ -1100,7 +1139,7 @@ const cmd = ARGV[0];
 if (cmd == 'run') exit(run());
 else if (cmd == 'init') { ensureDirs(); print(identity().code + '\n'); exit(0); }
 else if (cmd == 'id') { print(identity().id + '\n'); exit(0); }
-else if (cmd == 'info') { print(sprintf('%J\n', info())); exit(0); }
+else if (cmd == 'info') { const x = info(); try { luciNote(x); } catch (e) {} print(sprintf('%J\n', x)); exit(0); }
 else if (cmd == 'status') { print(sprintf('%J\n', readJson(tmp('status.json'), {}))); exit(0); }
 else if (cmd == 'stop') exit(stop());
 else if (cmd == 'bell') exit(bell());

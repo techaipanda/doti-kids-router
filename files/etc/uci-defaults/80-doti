@@ -130,6 +130,7 @@ if [ ! -f "$ETC/admin-wifi" ]; then
 		uci set wireless.$s.network=lan
 		uci set wireless.$s.ssid="$ASSID"
 		uci set wireless.$s.encryption=none
+		uci -q delete wireless.$s.disabled   # 卸载前 30 分钟到点关掉留下的 disabled=1：清掉配置重装时不清，家长 WiFi 就一直不出来
 		log "建家长 WiFi $ASSID（$radio）"
 	done
 	touch "$ETC/admin-wifi"
@@ -166,7 +167,7 @@ fi
 uci commit network; uci commit dhcp; uci commit firewall; uci commit wireless; uci commit uhttpd
 
 # 认领限时从安装这一刻算 30 分钟
-mkdir -p /tmp/doti && cut -d. -f1 /proc/uptime > /tmp/doti/claim-from
+mkdir -p /tmp/doti && cut -d. -f1 /proc/uptime > /tmp/doti/claim-from && echo install > /tmp/doti/claim-src
 
 # 11 后台生效
 (

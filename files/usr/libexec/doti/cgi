@@ -46,11 +46,19 @@ function send(code, obj) {
 	return true;
 }
 function ok(obj) { return send(200, { ok: true, ...(obj ?? {}) }); }
-// 绑定前诊断：绑定请求（claim）来过几次、最近一次失败的错误码（管控程序汇总进 prebind.json）
+// 绑定前诊断：绑定请求（claim）来过几次、最近一次和最近 3 次失败的错误码（管控程序汇总进 prebind.json）
+// 数组最后 n 项（老版 ucode 没有 slice）
+function lastN(a, n) { const o = []; for (let i = length(a) > n ? length(a) - n : 0; i < length(a); i++) push(o, a[i]); return o; }
 let curEp = '';
 function claimNote(err) {
 	const f = tmp('claim-stats.json'), x = readJson(f, null), s = type(x) == 'object' ? x : { n: 0, err: '' };
-	if (err == null) s.n = (type(s.n) == 'int' ? s.n : 0) + 1; else s.err = substr('' + err, 0, 24);
+	if (err == null) s.n = (type(s.n) == 'int' ? s.n : 0) + 1;
+	else {
+		s.err = substr('' + err, 0, 24);
+		const es = type(s.errs) == 'array' ? s.errs : [];
+		push(es, { e: s.err, at: now() });
+		s.errs = lastN(es, 3);   // 最近 3 次（260 A5）
+	}
 	writeJson(f, s);
 }
 function fail(code, extra) {
