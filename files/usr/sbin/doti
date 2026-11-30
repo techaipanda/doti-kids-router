@@ -21,8 +21,9 @@ import { backoff, post as cloudPost, url as cloudUrl } from 'doti.cloud';
 import { hexRand, lanAddr, logger, sh } from 'doti.sys';
 import { make as accountMake } from 'doti.account';
 import { collect as envCollect } from 'doti.env';
+import { cut as errCut, forReport as errsReport, note as errsNote } from 'doti.errs';
 
-const VERSION = '2.1.5';
+const VERSION = '2.2.0';
 const CLOCK_FIX = 120;
 const TREND_N = 60, TICK = 10, DT_MAX = 120, REAPPLY = 600, BASE_SAVE = 3600, WANT_ON = 3, WANT_OFF = 6, SEG_JITTER = 90, CONFIRM_TICKS = 3, LIMIT_KBPS = 100;   // LIMIT_KBPS：设置里没带限速时网速时的默认
 const cfg = {
@@ -48,11 +49,53 @@ const cfg = {
 	pm: getenv('DOTI_PM'),
 };
 
-const log = logger('doti');
+const log0 = logger('doti');
+let logRing = [];   // 最近 20 行日志（只在内存里）：出错时取出错前的几行当现场（DSN 270）
+function log(msg) { push(logRing, '' + msg); if (length(logRing) > 20) shift(logRing); log0(msg); }
 function exists(f) { return fs.stat(f) != null; }
 let vclock = getenv('DOTI_LOOPS') ? +(getenv('DOTI_VSTART') ?? 1000) : null, loops = +(getenv('DOTI_LOOPS') ?? 0);
 function mono() { if (vclock != null) return vclock; const u = fs.readfile('/proc/uptime'); return u ? +split(u, ' ')[0] : time(); }
 function now() { return getenv('DOTI_NOW') ? +getenv('DOTI_NOW') + (vclock != null ? vclock - 1000 : 0) : time(); }
+// 运行错误（DSN 270）：出错的地方调它——照样写日志，再按类型计数（同一说明 60 秒内只算一次、一天最多 10 种），
+// 这一类在这个版本上第一次出现时附出错前的几行；记在内存盘 errors.json，随数据包报到
+let errDirty = false;
+function slice3(a) { const o = []; for (let i = 0; i < 3 && i < length(a); i++) push(o, a[i]); return o; }
+// 出错那一刻的状态一行：开机多久、可用 / 总内存、闪存剩余、负载（只在要附现场时才读）
+function errSys() {
+	const rd = f => fs.readfile(cfg.sys + f) ?? '';
+	const up = int(+split(rd('/proc/uptime'), ' ')[0] || 0), mi = rd('/proc/meminfo');
+	const ma = match(mi, /MemAvailable:[ \t]+([0-9]+)/), mt = match(mi, /MemTotal:[ \t]+([0-9]+)/);
+	const df = match(sh('df -k ' + shq(cfg.overlay) + ' 2>/dev/null | tail -1'), /[ \t][0-9]+[ \t]+[0-9]+[ \t]+([0-9]+)[ \t]+[0-9]+%/);
+	const la = split(trim(rd('/proc/loadavg')), ' ');
+	return sprintf('开机 %dh%02dm · 内存可用 %s/%sKB · 闪存剩 %sKB · 负载 %s', int(up / 3600), int(up % 3600 / 60),
+		ma ? ma[1] : '?', mt ? mt[1] : '?', df ? df[1] : '?', join(' ', slice3(la)));
+}
+// 系统日志里别的程序的告警：内核（内存不够杀进程、段错误）、无线和网络服务报的错，崩溃、卡住时附上，看是不是系统的原因。
+// 只取出错前 30 分钟内的（按日志行开头的时间，「Mon Nov 30 06:51:45 2026」）
+const MONS = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+function logTime(l) {
+	const m = match(l, /^[A-Z][a-z]{2} ([A-Z][a-z]{2}) +([0-9]{1,2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}) ([0-9]{4}) /);
+	return m && MONS[m[1]] ? timelocal({ year: +m[6], mon: MONS[m[1]], mday: +m[2], hour: +m[3], min: +m[4], sec: +m[5] }) : null;
+}
+function errKlines() {
+	const out = sh((getenv('DOTI_LOGREAD') || 'logread') + " 2>/dev/null | grep -v ' doti' | grep -E ' kern\\.(err|crit|alert|emerg|warn)| daemon\\.(err|crit|alert|emerg)|[Oo]ut of memory|oom-kill|oom_reaper|invoked oom|Killed process|segfault' | tail -30");
+	const t = now(), ls = [];
+	for (let l in split(out ?? '', '\n')) { const at = logTime(l); if (at != null && at >= t - 1800 && at <= t + 60) push(ls, l); }
+	return ls;
+}
+function errNote(typ, msg, pre, withK) {
+	const lines = [];
+	for (let l in (type(pre) == 'array' ? pre : logRing)) push(lines, l);
+	log(msg);
+	try {
+		const extra = () => ({ sys: errSys(), klines: withK ? errKlines() : null });
+		const r = errsNote(readJson(tmp('errors.json'), null), typ, msg, now(), VERSION, lines, extra);
+		if (r[1]) { writeJson(tmp('errors.json'), r[0]); errDirty = true; }
+	} catch (e) {}
+}
+// 云端请求失败只在网络不通、服务器出错时算运行错误；没有服务期、远程关着、太频繁、时钟不对、要重新登记这些是业务回复，只写日志
+const CLOUD_BIZ = ['NOT_MEMBER', 'REMOTE_OFF', 'LIMIT', 'CLOCK', 'NOT_REGISTERED', 'EXISTS', 'NOT_PARENT', 'BAD_REQUEST'];
+function cloudErr(r, msg) { if (index(CLOUD_BIZ, r?.error) >= 0) log(msg); else errNote('cloud', msg); }
 const ACC = accountMake({ store: { etc, readJson, writeJson, withLock }, verify, hmac: hmacSha256, bumpGen, now, log });
 const OPS = opsMake({ settings: { defaults: settingsDefaults, merge: settingsMerge }, store: { etc, readJson, withLock, writeJson },
 	wifi: { apply: wifiApply, bins: wifiBins, cmdsDisabled, cmdsKey, cmdsParent, adminSsid, parentTargets, parentIfaces, validPassword, ifacesOf, kidNet, load: wifiLoad, state: wifiState },
@@ -63,7 +106,7 @@ const OPS = opsMake({ settings: { defaults: settingsDefaults, merge: settingsMer
 // 身份写不进闪存（空间满、只读）时记成 unsaved：先不登记，免得每次启动换一个身份、云端多出一堆假设备；之后每圈再试着写
 function newIdentity() {
 	const id = { id: hexRand(16), key: hexRand(32), code: uc(hexRand(2)), registered: false };
-	if (!writeSecret(etc('identity.json'), id)) { id.unsaved = true; log('设备身份写不进闪存（空间满了？），先不登记'); }
+	if (!writeSecret(etc('identity.json'), id)) { id.unsaved = true; errNote('store', '设备身份写不进闪存（空间满了？），先不登记'); }
 	log('生成设备身份，编号 ' + id.code);
 	return id;
 }
@@ -158,7 +201,7 @@ function baseApply(c) {
 	const gs = map(c.nets, n => ({ ...n, lanFree: lanFreeOf(netSettings(c, n.key)) }));
 	const k = join(',', map(gs, g => g.key + (g.lanFree ? '+lan' : ''))) + '|' + ipKey();
 	if (k == baseKey) return;
-	if (nftApply(cfg.nft, tmp('base.nft'), baseRuleset(gs, freeIps)) != 0) return log('统计规则下发失败，见 ' + tmp('base.nft'));
+	if (nftApply(cfg.nft, tmp('base.nft'), baseRuleset(gs, freeIps)) != 0) return errNote('nft', '统计规则下发失败，见 ' + tmp('base.nft'));
 	if (baseKey != null) log('统计规则更新：' + k);
 	baseKey = k;
 }
@@ -227,6 +270,7 @@ function blockTick(c) {
 	// 只转在跑的那几个网络；某个网络的屏蔽 DNS 没在跑，这个网络先用系统 DNS
 	const ports = {}, devs = [];
 	for (let n in c.nets) if (index(NET_KEYS, n.key) >= 0 && dnsAlive(n.key)) { push(devs, n.dev); ports[n.dev] = dnsPort(n.key); }
+		else if (index(NET_KEYS, n.key) >= 0 && mono() > 600) errNote('dns', n.key + ' 的屏蔽名单 DNS 没在跑，先用系统 DNS');
 	sort(devs);
 	// 拦加密 DNS 的网络（家长打开了「拦截加密 DNS」，即 allowDoh 为假）；默认放行，DNS 照样走屏蔽名单
 	const guard = filter(devs, x => { for (let n in c.nets) if (n.dev == x) return !(netSettings(c, n.key)?.allowDoh ?? ALLOW_DOH_DEFAULT); return false; });
@@ -398,7 +442,7 @@ function limitApply(outs, m) {
 		if (key != limitKey) log('限速网络：' + (join(' ', map(lim, x => x.key)) || '无'));
 		limitKey = key; lastLimit = m;
 	}
-	else if (key != limitFail) { log('限速规则下发失败，见 ' + tmp('limit.nft')); limitFail = key; }
+	else if (key != limitFail) { errNote('nft', '限速规则下发失败，见 ' + tmp('limit.nft')); limitFail = key; }
 }
 // 写这一圈的结果：状态机（内存盘每圈、闪存每小时）、今天的上网记录、网速曲线、状态（局域网接口、远程同步读它）
 function persist(id, c, outs, t, lt, on) {
@@ -538,7 +582,7 @@ function recode(id, code) {
 		writeSecret(etc('identity.json'), id);
 		return true;
 	});
-	if (r[1]) { log('换编号：拿不到锁，先用原编号'); return; }
+	if (r[1]) { errNote('store', '换编号：拿不到锁，先用原编号'); return; }
 	bumpGen();
 	log('编号 ' + old + ' 已被别的路由器用了，换成 ' + code + '（WiFi 名跟着改）');
 }
@@ -568,7 +612,7 @@ function register(id, refresh) {
 		writeSecret(etc('identity.json'), id);
 		log('设备 ID 已被占用，换一个重新登记');
 	}
-	else log('登记没成功：' + (r?.error ? r.error + (r.msg ? '（' + r.msg + '）' : '') : '连不上云端或回包不对') + '，稍后再试');
+	else cloudErr(r, '登记没成功：' + (r?.error ? r.error + (r.msg ? '（' + r.msg + '）' : '') : '连不上云端或回包不对') + '，稍后再试');
 	return false;
 }
 
@@ -749,7 +793,7 @@ function unbind(remote) {
 		if (rootRelease(sha256, dflt)) log(dflt ? 'root 密码改回出厂默认密码（预装）' : 'root 密码是跟着家长 WiFi 设的，已清空');
 		return id;
 	});
-	if (r[1]) { log('解除绑定：拿不到锁'); return 1; }
+	if (r[1]) { errNote('store', '解除绑定：拿不到锁'); return 1; }
 	writeText(tmp('claim-from'), '' + mono());
 	writeText(tmp('claim-src'), remote ? 'wipe' : 'unbind');
 	writeJson(etc('why.json'), { why: remote ? 'wipe' : 'unbind', prev: old.code ?? '' });   // 新身份登记时告诉云端为什么换了身份（260 A6）
@@ -797,14 +841,44 @@ function inboxStep(id) {
 		if (type(x?.now) == 'int') { applyCheckin(id, x); if (x.wipe) return; }
 	}
 }
-function checkin(id, c) {
+// ---------- 数据包（DSN 270）：业务数据和运行错误由主程序准备，升级程序报到时原样带上 ----------
+// 每 10 分钟写一次 /tmp/doti/report.json（有新错误时 30 秒内补写）；只写内存盘。
+// 大小有上限：超了先丢现场，再把说明截短，最后不带错误（只标一声），保证不被反复出现的错误撑大
+const REPORT_GAP = 600, REPORT_MAX = 12288, ENV_GAP = 3600;
+let reportAt = -1e9, envCache = null, envAt = -1e9;
+function reportFit(r) {
+	if (length(sprintf('%J', r)) <= REPORT_MAX) return r;
+	if (length(r.ctx ?? [])) { r.ctx = []; r.ctxDropped = true; if (length(sprintf('%J', r)) <= REPORT_MAX) return r; }
+	for (let d in keys(r.errs ?? {})) for (let k in keys(r.errs[d])) r.errs[d][k].msg = errCut(r.errs[d][k].msg, 40);
+	if (length(sprintf('%J', r)) <= REPORT_MAX) return r;
+	r.errs = {}; r.errsDropped = true;
+	if (length(sprintf('%J', r)) <= REPORT_MAX) return r;
+	delete r.prebind; delete r.auto; delete r.env; r.trimmed = true;
+	return r;
+}
+function reportBuild(id, c) {
+	const m = mono();
+	if (envCache == null || m - envAt >= ENV_GAP) { envCache = envSafe(); envAt = m; }
 	const on = wifiState(wifiBins(), map(c.nets, n => n.key)) ?? {};
-	const env = envSafe(), ac = readJson(etc('autocount.json'), null);
+	const claimed = length(c.parents?.parents ?? []) > 0;
+	const ac = readJson(etc('autocount.json'), null), pb = claimed ? null : readJson(tmp('prebind.json'), null);
+	const er = errsReport(readJson(tmp('errors.json'), null), now());
+	return reportFit({ v: 1, at: now(), version: VERSION, claimed, kidNets: length(filter(keys(on), k => on[k])), memberUntil: c.member?.x ?? 0,
+		...(envCache ? { env: envCache } : {}), ...(type(pb) == 'object' ? { prebind: pb } : {}), ...(type(ac) == 'object' ? { auto: ac } : {}),
+		errs: er.errs, ctx: er.ctx });
+}
+function reportStep(id, c) {
+	const m = mono();
+	if (m - reportAt < REPORT_GAP && !(errDirty && m - reportAt >= 30)) return;
+	reportAt = m; errDirty = false;
+	try { writeJson(tmp('report.json'), reportBuild(id, c)); } catch (e) { log('数据包没写上：' + e); }
+}
+// 升级程序没在报到时主程序自己报（每天一次）：带同一个数据包
+function checkin(id, c) {
 	let uv = '';
 	try { uv = updaterVersion(); } catch (e) { uv = ''; }
-	const r = call(id, 'checkin', { version: VERSION, updater: uv, lastUpgrade: 0, claimed: length(c.parents?.parents ?? []) > 0,
-		kidNets: length(filter(keys(on), k => on[k])), memberUntil: c.member?.x ?? 0, haveCurrent: true, ...(env ? { env } : {}), ...(type(ac) == 'object' ? { auto: ac } : {}) });
-	if (!r?.ok) { log('代升级程序报到没成功：' + (r?.error ?? '连不上云端或回包不对') + '，稍后再试'); return false; }
+	const r = call(id, 'checkin', { version: VERSION, updater: uv, lastUpgrade: 0, haveCurrent: true, report: reportBuild(id, c) });
+	if (!r?.ok) { cloudErr(r, '代升级程序报到没成功：' + (r?.error ?? '连不上云端或回包不对') + '，稍后再试'); return false; }
 	const lt = localtime(now());
 	writeJson(etc('checkin.json'), { day: today(lt), at: now() });
 	applyCheckin(id, r);
@@ -878,7 +952,7 @@ function histStep(id, day, m) {
 		const d = readJson(etc('usage/' + f), {}), nets = usageApi(d), date = substr(f, 0, 10), devices = {};
 		for (let x in nets) for (let h in x.hours) for (let v in (h.devs ?? [])) devices[v.mac] ??= nameOf(v.mac);
 		const r = remoteCall(id, 'history', { days: [{ date, networks: nets, events: d._ev ?? {} }], devices });
-		if (!r?.ok) { rm.histAt = m + HIST_RETRY; log(sprintf('上网记录交给云端没成功（%s）：%s', date, r?.error ?? '网络不通或超时')); break; }
+		if (!r?.ok) { rm.histAt = m + HIST_RETRY; cloudErr(r, sprintf('上网记录交给云端没成功（%s）：%s', date, r?.error ?? '网络不通或超时')); break; }
 		for (let s in (r.saved ?? [])) fs.unlink(etc('usage/' + s + '.json'));
 		if (!(date in (r.saved ?? []))) break;
 		n++;
@@ -1041,6 +1115,8 @@ function info() {
 // ---------- 命令 ----------
 function run() {
 	ensureDirs();
+	// 上次没走正常停止（doti stop 会写 off）就留下了 running：崩溃或被杀（开机时内存盘是空的，不会误报）
+	const crashed = exists(tmp('running')) && !exists(tmp('off'));
 	fs.unlink(tmp('off'));
 	writeText(tmp('running'), '1');
 	let id = identity();
@@ -1059,24 +1135,49 @@ function run() {
 	freeIps = freeIpList({ freeIps: split(trim(fs.readfile(etc('free-ips')) ?? ''), '\n') });
 	setApplied(seen);
 	log('启动 ' + VERSION + '，编号 ' + id.code);
+	// 崩溃的现场在上一个进程的日志里：从系统日志取它最后几行（这次启动那行之前的）；取不到就只附这次的
+	if (crashed) {
+		let pre = null;
+		try {
+			const ls = filter(split(sh((getenv('DOTI_LOGREAD') || 'logread') + ' 2>/dev/null | grep " doti: " | tail -12'), '\n'), l => l != '');
+			pre = [];
+			for (let i = 0; i < length(ls) - 1; i++) push(pre, ls[i]);   // 最后一行是这次的「启动」
+		} catch (e) { pre = null; }
+		// 升级程序看门狗重启的（卡住了）和自己崩溃的分开记：看门狗今天放开网络的次数比上次见到的多了，就是卡住
+		let stall = false;
+		try {
+			const wd = readJson(tmp('watchdog.json'), null), ws = readJson(tmp('wd-seen.json'), null);
+			if (type(wd) == 'object' && (wd.o ?? 0) > 0) {
+				stall = !(type(ws) == 'object' && ws.day == wd.day && (ws.o ?? 0) >= wd.o);
+				writeJson(tmp('wd-seen.json'), { day: wd.day, o: wd.o });
+			}
+		} catch (e) { stall = false; }
+		if (stall) errNote('stall', '管控程序卡住了 10 分钟以上，看门狗放开网络并重启了它', pre && length(pre) ? pre : null, true);
+		else errNote('crash', '上次管控程序没有正常退出（崩溃或被杀），已重新启动', pre && length(pre) ? pre : null, true);
+	}
+	// 每一步出错都只记下、不让整个程序退出（原来出异常就整个退出，靠 procd 拉起，一小时内超过 5 次就不再拉）；
+	// 卡住了由升级程序的看门狗放开网络、重启
+	// DOTI_FAIL_STEP 是测试开关：让这一步故意出异常，验证别的步骤和管控照常
+	const guard = (name, fn) => { try { if (getenv('DOTI_FAIL_STEP') == name) die('DOTI_FAIL_STEP ' + name); return fn(); } catch (e) { errNote('loop', name + '：' + e); return null; } };
 	while (!exists(tmp('off'))) {
 		const m = mono(), g = gen();
 		if (g != seen) {
 			id = identity();
 			c = loadConf(id);
-			tick(id, c);
+			guard('tick', () => tick(id, c));
 			nextTick = mono() + TICK;
 			setApplied(g);
 			seen = g;
 		}
-		else if (m >= nextTick) { tick(id, c); nextTick = m + TICK; }
+		else if (m >= nextTick) { guard('tick', () => tick(id, c)); nextTick = m + TICK; }
 		// 云端这一步出任何错都不影响管控（同样的错 10 分钟只记一次日志），下一圈照常再试
 		try { cloudStep(id, c); }
-		catch (e) { const s = '' + e; if (s != cloudErr || m - cloudErrAt >= 600) { cloudErr = s; cloudErrAt = m; log('云端这一步出错：' + s); } }
-		baseApply(c);   // 不限速地址变了马上生效（规则没变时 baseApply 什么都不做）
-		claimStep(id);
-		rootStep(id);
-		if (remoteStep(id, c)) { seen = -1; nextTick = 0; }
+		catch (e) { const s = '' + e; if (s != cloudErr || m - cloudErrAt >= 600) { cloudErr = s; cloudErrAt = m; errNote('cloud', '云端这一步出错：' + s); } }
+		guard('base', () => baseApply(c));   // 不限速地址变了马上生效（规则没变时 baseApply 什么都不做）
+		guard('claim', () => claimStep(id));
+		guard('root', () => rootStep(id));
+		if (guard('remote', () => remoteStep(id, c))) { seen = -1; nextTick = 0; }
+		guard('report', () => reportStep(id, c));
 		if (m >= nextRrm || (rrmAt && m >= rrmAt)) { rrmAt = 0; nextRrm = m + (rrmSync() ? REAPPLY : 60); }
 		if (getenv('DOTI_ONCE')) break;
 		if (vclock != null) { vclock++; if (--loops <= 0) break; continue; }
@@ -1100,14 +1201,18 @@ function bell() {
 	ensureDirs();
 	// procd 重启门铃只杀这个进程，popen 起的 mosquitto_sub 会留下来；同一个客户端 ID 两个连接会互相顶下线，先清掉
 	if (!getenv('DOTI_MQTT_SUB')) system('killall mosquitto_sub 2>/dev/null');
+	let quick = 0;   // 连续几次连上不到 1 分钟就断（主程序升级、重启时会断一次，不算；连着两次才记错误）
 	for (;;) {
 		const id = identity(), host = bellHost();
 		if (id?.registered && id?.key && host && bellWant()) {
 			const topic = 'doti/n/' + substr(hmacSha256(id.key, 'doti1|bell'), 0, 16);
 			const p = fs.popen(sprintf("%s -h '%s' -p 1883 -t '%s' -k 120 -q 0 -i 'doti-%s' 2>/dev/null", getenv('DOTI_MQTT_SUB') || 'mosquitto_sub', host, topic, id.id), 'r');
 			if (p) {
+				const t0 = mono();
 				for (let l = p.read('line'); l != null && l != ''; l = p.read('line')) writeText(tmp('bell.now'), '1');
 				p.close();
+				if (mono() - t0 >= 60) quick = 0;
+				else if (++quick >= 2 && bellWant()) errNote('bell', '门铃连不上（' + host + '），30 秒后重连');
 			}
 		}
 		if (getenv('DOTI_ONCE')) return 0;

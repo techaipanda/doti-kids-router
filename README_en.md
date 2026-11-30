@@ -93,6 +93,7 @@ The durations above are only examples — parents set their own.
 - **Time, not content**: Doti manages speed and duration only; it never records which sites kids visit.
 - **At home, straight to the router**: at home the phone talks to the router directly, and management actions skip the cloud; the cloud only handles sign-in, sync and the previous day's usage totals.
 - **Wi-Fi passwords stay home**: parents' and kids' Wi-Fi passwords live only on the router and your own devices.
+- **Only counts and states go to the cloud**: the daily check-in carries the software version, system info, pre-binding diagnostics (how often the admin page was opened, how many devices joined the parent Wi-Fi), daily automation counts, and runtime error counts with short scrubbed messages (no MAC, IP, Wi-Fi names or passwords); nothing about kids' devices. Full logs are sent only when a parent taps "Send diagnostics" in the mini program. See `files/usr/sbin/doti` (`reportBuild`) and `files/usr/share/ucode/doti/errs.uc`.
 - **Open source, open to inspection**: the router software is this repository; packages are built reproducibly by GitHub Actions from public code.
 
 ## Requirements and tested devices

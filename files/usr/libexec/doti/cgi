@@ -11,6 +11,7 @@ import { follow as rootFollow } from 'doti.rootpw';
 import { devInfo, toApi as usageApi } from 'doti.usage';
 import { inNet, lanAddr, logger } from 'doti.sys';
 import { make as accountMake } from 'doti.account';
+import { cut as errCut, scrub as errScrub } from 'doti.errs';
 import { keyState, snapshotDiff, snapshotOf } from 'doti.remote';
 import { adminSsid, kidSsid, apply as wifiApply, bins as wifiBins, cmdsDisabled, cmdsKey, cmdsParent, ifacesOf, kidNet, load as wifiLoad, parentHasPassword, parentIfaces, parentTargets, randDigits, shq, state as wifiState, validPassword } from 'doti.wifi';
 
@@ -22,7 +23,7 @@ const netKeys = OPS.netKeys, saveSettings = OPS.saveSettings, settingsOf = OPS.s
 const MAX_BODY = 16384, RESTORE_MAX = 163840, CLOCK_FIX = 120, STALE = 30;
 const PUB = { hello: 'GET', look: 'GET' };
 const ADMIN = { claim: 'POST', backup: 'GET', join: 'POST', status: 'GET', snapshot: 'GET', cmd: 'POST', settings: '*', today: 'POST',
-	wifi: '*', usage: 'GET', speed: 'GET', device: 'POST', parents: '*', unbind: 'POST', member: 'POST', time: 'POST' };
+	wifi: '*', usage: 'GET', speed: 'GET', device: 'POST', parents: '*', unbind: 'POST', member: 'POST', time: 'POST', diag: 'GET' };
 const SLOW = { claim: true, join: true };
 const MSG = {
 	BAD_REQUEST: '参数不对', UNAUTHORIZED: '身份已过期，请重试', NOT_PARENT: '你还不是这台路由器的家长，请让家长邀请你',
@@ -248,6 +249,15 @@ function statusNow(c) {
 		networks: map(s?.networks ?? set.networks, n => ({ key: n.key, name: n.name })) };
 }
 H.status = (c) => ok(statusNow(c));
+
+// 诊断日志（DSN 270 §3.3）：家长点「发送诊断信息」时小程序来取，最近 200 行一点守护的日志（主程序、升级程序），清理后（MAC、IP、WiFi 名、密码）给小程序转交云端
+H.diag = (c) => {
+	const p = fs.popen((getenv('DOTI_LOGREAD') || 'logread') + ' 2>/dev/null', 'r'), all = [];
+	if (p) { for (let l = p.read('line'); l != null && l != ''; l = p.read('line')) if (index(l, 'doti') >= 0) push(all, rtrim(l, '\n')); p.close(); }
+	const lines = [];
+	for (let i = length(all) > 200 ? length(all) - 200 : 0; i < length(all); i++) push(lines, errCut(errScrub(all[i]), 240));
+	return ok({ lines, version: c.version });
+};
 
 // 孩子查看：连着孩子 WiFi 的手机不用登录，只能看自己连着的这个孩子网络（按请求来自哪个网段认，不看参数）。
 // 极简只给开放还是限速；详细再给还能用多久、今天用了多少和规则。不给密码、设备、上网记录、别的网络

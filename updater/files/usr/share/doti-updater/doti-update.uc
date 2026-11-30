@@ -3,7 +3,7 @@
 'use strict';
 import * as fs from 'fs';
 
-const VERSION = '2.0.3';
+const VERSION = '2.1.0';
 const PKG = 'doti-kids-router', UPKG = 'doti-kids-router-updater';
 const cfg = {
 	dir: getenv('DOTI_UPD_DIR') || '/etc/doti-updater',
@@ -52,6 +52,18 @@ function readJson(f, d) { const s = fs.readfile(f); if (s == null) return d; try
 function writeJson(f, o) { fs.writefile(f + '.tmp', sprintf('%J', o)); fs.rename(f + '.tmp', f); }
 function rnd() { const f = fs.open('/dev/urandom', 'r'), b = f.read(2); f.close(); return (ord(b, 0) * 256 + ord(b, 1)) / 65535.0; }
 function mtime(f) { const s = fs.stat(f); return s ? s.mtime : 0; }
+function today(t) { const lt = localtime(t); return sprintf('%04d-%02d-%02d', lt.year, lt.mon, lt.mday); }
+// 自己出的错（DSN 270）：按天计数（今天、昨天），随心跳报；只有几个固定的键，出任何错都不影响升级
+const UERR_KEYS = ['dl', 'sig', 'fail', 'rollback', 'self', 'step', 'ck'];
+function uerr(k) {
+	try {
+		const d = today(now()), x = readJson(F('uerr.json'), null), o = {};
+		if (type(x) == 'object') for (let day in keys(x)) if (day == d || day == today(now() - 86400)) o[day] = x[day];
+		o[d] = o[d] ?? {};
+		o[d][k] = (o[d][k] ?? 0) + 1;
+		writeJson(F('uerr.json'), o);
+	} catch (e) {}
+}
 // 云端主地址和备用地址：主地址网络不通（没有 JSON 回包）时用备用
 function cloudUrls() {
 	const a = getenv('DOTI_CLOUD') || trim(fs.readfile('/usr/share/doti/cloud') ?? '');
@@ -207,7 +219,7 @@ function signed(x) {
 	fs.writefile(m, x.info); fs.writefile(s, x.sig);
 	const ok = system(sprintf('%s -V -q -m %s -x %s -p %s >/dev/null 2>&1', cfg.usign, shq(m), shq(s), shq(pubkey()))) == 0;
 	fs.unlink(m); fs.unlink(s);
-	if (!ok) { log('升级信息验签不对，丢弃'); return null; }
+	if (!ok) { uerr('sig'); log('升级信息验签不对，丢弃'); return null; }
 	let o = null;
 	try { o = json(x.info); } catch (e) { return null; }
 	const okUrl = u => type(u) == 'string' && length(u) <= 512 && !!match(u, /^https:\/\/[^ '"]+$/);
@@ -301,6 +313,7 @@ function result(prev, to, res, reason) {
 function bad() { const b = readJson(F('bad.json'), []); return type(b) == 'array' ? b : []; }
 function markBad(v) { const b = bad(); if (index(b, v) < 0) push(b, v); writeJson(F('bad.json'), b); }
 function rollback(prev, to, why) {
+	uerr('rollback');
 	markBad(to);
 	if (!fs.stat(cur())) { failOpen(); result(prev, to, 'fail', why + '；没有本地旧包，没法回滚，已放开网络'); return; }
 	const t0 = now();
@@ -319,13 +332,14 @@ function install(o) {
 	const prev = installed(), p = pkgOf(o);
 	if (o.version == prev) return;
 	if (!p) { log('这个版本没有 ' + ext() + ' 包，先不升级'); return; }
-	if (freeKB() < 3 * p.size / 1024 + 64) { result(prev, o.version, 'fail', '闪存空间不够'); return; }
+	if (freeKB() < 3 * p.size / 1024 + 64) { uerr('fail'); result(prev, o.version, 'fail', '闪存空间不够'); return; }
 	if (!haveCurrent()) { log('本地没有当前版本的包，先不升级（升了没法回滚），等下次报到取回'); return; }
 	const f = newFile();
 	if (!download(o, f, p)) {
 		const d = readJson(F('dlfail.json'), {}), n = (d.ver == o.version ? d.n ?? 0 : 0) + 1;
 		if (n <= length(DL_RETRY)) { writeJson(F('dlfail.json'), { ver: o.version, n, next: now() + int(DL_RETRY[n - 1] * (0.7 + rnd() * 0.6)) }); log(sprintf('所有下载源都失败（第 %d 次），稍后再试', n)); return 'retry'; }
 		fs.unlink(F('dlfail.json'));
+		uerr('dl');
 		result(prev, o.version, 'fail', '所有下载源都失败或校验不对'); return;
 	}
 	fs.unlink(F('dlfail.json'));
@@ -385,8 +399,8 @@ function selfUpdate(u) {
 	const act = trim(fs.readfile(F('active')) ?? ''), other = act == 'a' ? 'b' : 'a';
 	fs.mkdir(slotDir(other), 0700);
 	const f = slotDir(other) + '/doti-update.uc';
-	if (!download(o, f)) { log('取升级程序新副本失败'); return false; }
-	if (system(sprintf('%s -S %s selftest >/dev/null 2>&1', cfg.ucode, shq(f))) != 0) { fs.unlink(f); log('升级程序新副本自检不过，不用'); return false; }
+	if (!download(o, f)) { uerr('self'); log('取升级程序新副本失败'); return false; }
+	if (system(sprintf('%s -S %s selftest >/dev/null 2>&1', cfg.ucode, shq(f))) != 0) { fs.unlink(f); uerr('self'); log('升级程序新副本自检不过，不用'); return false; }
 	fs.writefile(F('active.tmp'), other); fs.rename(F('active.tmp'), F('active'));
 	// 换副本的结果下次报到时报（新副本起来了就是成功；起不来被启动器换回旧副本，旧副本报失败）
 	writeJson(F('selfup.json'), { 'from': VERSION, to: o.version, at: now(), sent: false });
@@ -407,10 +421,6 @@ function slot(id) {
 	for (let i = 0; i < length(id); i++) { h ^= ord(id, i); h = (h * 0x01000193) & M32; }
 	return 7200 + (h % 240) * 60 + ((h >> 8) % 60);
 }
-function today(t) { const lt = localtime(t); return sprintf('%04d-%02d-%02d', lt.year, lt.mon, lt.mday); }
-function claimed() { return length(readJson(cfg.etc + '/parents.json', {})?.parents ?? []) > 0; }
-function kidNets() { let n = 0; for (let x in (readJson(cfg.run + '/status.json', {})?.networks ?? [])) if (x.wifiOn) n++; return n; }
-
 // 交给主程序的部分写进收件箱
 function inbox(r) {
 	const x = { now: r.now };
@@ -424,53 +434,19 @@ function inbox(r) {
 	fs.writefile(cfg.run + '/gen.tmp', '' + g); fs.rename(cfg.run + '/gen.tmp', cfg.run + '/gen');
 }
 
-// CPU / SoC 描述（ubus call system board 的 system 字段）；读不到回空串
-function chip() {
-	let b = null;
-	try { b = json(sh(cfg.ubus + ' -t 3 call system board 2>/dev/null') || 'null'); } catch (e) { b = null; }
-	return type(b?.system) == 'string' ? substr(trim(b.system), 0, 64) : '';
+// 心跳（DSN 270）：和升级直接相关、格式定下来不再变的几项——主程序的数据包多久没更新（-1 = 没有）、看门狗今天放开网络 / 重启管控几次、自己出的错
+const REPORT_MAX = 16384;
+function heartbeat() {
+	const rs = fs.stat(cfg.run + '/report.json'), w = readJson(cfg.run + '/watchdog.json', null), ue = readJson(F('uerr.json'), null);
+	return { mainAge: rs ? max(0, now() - rs.mtime) : -1, wd: { day: w?.day ?? '', open: w?.o ?? 0, restart: w?.n ?? 0 }, uerr: type(ue) == 'object' ? ue : {} };
 }
-// 报到带的环境信息（给统计分析：发行版和系统版本、平台、芯片、存储内存、开机时长、无线频段数、家里各类设备数量）；取不到的项不带
-function envInfo() {
-	const e = {}, r = fs.readfile(cfg.sys + '/etc/openwrt_release') ?? '', K = { ID: 'id', RELEASE: 'os', REVISION: 'rev', TARGET: 'target', ARCH: 'arch' };
-	for (let k in K) {
-		const m = match(r, regexp("DISTRIB_" + k + "='([^']*)'"));
-		if (m && m[1] != '') e[K[k]] = substr(m[1], 0, 40);
-	}
-	const board = trim(fs.readfile(cfg.sys + '/tmp/sysinfo/board_name') ?? ''), model = trim(fs.readfile(cfg.sys + '/tmp/sysinfo/model') ?? '');
-	if (board) e.board = substr(board, 0, 64);
-	if (model) e.model = substr(model, 0, 64);
-	const c = chip();
-	if (c) e.chip = c;
-	e.pm = pm();
-	const df = match(sh('df -k ' + shq(cfg.overlay) + ' 2>/dev/null | tail -1'), /[ \t]([0-9]+)[ \t]+[0-9]+[ \t]+([0-9]+)[ \t]+[0-9]+%/);
-	if (df) { e.flashKB = +df[1]; e.flashFreeKB = +df[2]; }
-	const mi = fs.readfile(cfg.sys + '/proc/meminfo') ?? '', mt = match(mi, /MemTotal:[ \t]+([0-9]+)/), ma = match(mi, /MemAvailable:[ \t]+([0-9]+)/);
-	if (mt) e.memKB = +mt[1];
-	if (ma) e.memFreeKB = +ma[1];
-	const up = fs.readfile(getenv('DOTI_UPTIME') || '/proc/uptime');
-	if (up != null) e.uptime = int(+split(up, ' ')[0]);
-	const ph = fs.lsdir(cfg.sys + '/sys/class/ieee80211');
-	if (ph) e.radios = length(ph);
-	const devs = readJson(cfg.etc + '/baseline.json', null)?.devs;
-	if (type(devs) == 'object') { const n = {}; for (let mac in devs) { const t = devs[mac]?.type ?? 'other'; n[t] = (n[t] ?? 0) + 1; } e.devs = n; }
-	return e;
-}
-// 采集出任何错都只是不带 env，不影响报到（DOTI_ENV_FAIL 是测试用的，设了就让采集出异常）
-function envSafe() {
-	try {
-		if (getenv('DOTI_ENV_FAIL')) die('DOTI_ENV_FAIL');
-		return envInfo();
-	} catch (e) {
-		log('采集环境信息出错，这次报到不带：' + e);
-		return null;
-	}
-}
-// 绑定前诊断（主程序没绑定时写 /tmp/doti/prebind.json）：只有计数和状态；读不到、不像样就不带
-function prebind() {
-	if (claimed()) return null;
-	const p = readJson(cfg.run + '/prebind.json', null);
-	return type(p) == 'object' ? p : null;
+// 主程序准备的数据包（业务数据、运行错误）：原样带上，不看内容；超过 16KB 不带，只报大小
+function report() {
+	const rs = fs.stat(cfg.run + '/report.json');
+	if (!rs) return {};
+	if (rs.size > REPORT_MAX) return { reportBig: rs.size };
+	const r = readJson(cfg.run + '/report.json', null);
+	return type(r) == 'object' ? { report: r } : { reportBad: true };
 }
 // 上次报到云端回的错误（LIMIT：两次报到不到 60 秒，云端不收）
 let lastErr = null;
@@ -478,16 +454,16 @@ function checkin() {
 	const id = identity();
 	lastErr = null;
 	if (!id.registered) return null;
-	const last = readJson(F('last.json'), null), m = readJson(cfg.etc + '/member.json', null), env = envSafe();
-	let pb = null, ac = null;
-	try { pb = prebind(); } catch (e) { pb = null; }
-	// 最近几天路由器自动执行的计数（主程序记的 autocount.json）：没绑定、服务期外的也能看出用得多不多；读不到、不像样就不带
-	try { ac = readJson(cfg.etc + '/autocount.json', null); if (type(ac) != 'object') ac = null; } catch (e) { ac = null; }
+	const last = readJson(F('last.json'), null);
+	let hb = null, rp = {};
+	try { hb = heartbeat(); } catch (e) { hb = null; }
+	try { rp = report(); } catch (e) { rp = {}; }
 	const su = selfResult();
+	// 业务数据（绑定、孩子网络、服务期、系统环境、绑定前诊断、每天计数、运行错误）都在主程序的数据包里（DSN 270）
 	const r = post('checkin', { version: installed(), updater: VERSION, lastUpgrade: last && !last.sent ? { 'from': last.prev, to: last.to, result: last.result, reason: last.reason, at: last.at } : null,
-		...(su ? { lastUpgradeSelf: su } : {}),
-		claimed: claimed(), kidNets: kidNets(), memberUntil: m?.x ?? 0, haveCurrent: haveCurrent(), ...(env ? { env } : {}), ...(pb ? { prebind: pb } : {}), ...(ac ? { auto: ac } : {}) });
+		...(su ? { lastUpgradeSelf: su } : {}), haveCurrent: haveCurrent(), ...(hb ? { hb } : {}), ...rp });
 	lastErr = r?.error ?? null;
+	if (!r?.ok && r?.error != 'LIMIT' && r?.error != 'CLOCK') uerr('ck');
 	if (r?.error == 'LIMIT') log('报到太勤：离上次报到不到 60 秒，云端这次不收，过一分钟再报');
 	if (r?.error == 'CLOCK') { clockFix(r.now); return null; }
 	if (r?.error == 'NOT_REGISTERED') { fs.mkdir(cfg.run, 0700); fs.writefile(cfg.run + '/unregistered.now', '' + now()); log('云端没有这台的记录，通知主程序重新登记'); return null; }
@@ -521,14 +497,16 @@ function checkinAndAct() {
 const WD_STALE = 600, WD_RESTARTS = 3;
 function watchdog() {
 	const f = cfg.run + '/watchdog.json', r0 = readJson(f, null), w = type(r0) == 'object' ? r0 : {}, up = uptime(), m = mtime(cfg.run + '/status.json'), day = today(now());
-	if (w.day != day) { w.day = day; w.n = 0; }
+	if (w.day != day) { w.day = day; w.n = 0; w.o = 0; }
 	if (!m || !rulesOn()) { w.m = m; w.since = up; writeJson(f, w); return; }
 	if (m != w.m) { w.m = m; w.since = up; writeJson(f, w); return; }
 	if (up - (w.since ?? up) < WD_STALE) { writeJson(f, w); return; }
 	failOpen();
+	w.o = (w.o ?? 0) + 1;   // 今天放开网络几次（随心跳报）
 	log(sprintf('管控程序 %d 分钟没动静，已停管控、放开网络', int((up - w.since) / 60)));
-	if (w.n < WD_RESTARTS) { w.n++; mainStart(); log(sprintf('重启管控（今天第 %d 次）', w.n)); }
 	w.since = up;
+	// 先写再重启：主程序启动时看这里的次数，分清是看门狗重启（卡住）还是自己崩溃
+	if (w.n < WD_RESTARTS) { w.n++; writeJson(f, w); mainStart(); log(sprintf('重启管控（今天第 %d 次）', w.n)); }
 	writeJson(f, w);
 }
 
@@ -593,7 +571,7 @@ function guard(name, fn) {
 		// 装到一半出的错：照断电收尾那样体检、不行就回滚
 		if (fs.stat(F('state.json')) && lock()) { try { finishPending(); } catch (x) { failOpen(); } unlock(); }
 		const s = name + '：' + e;
-		if (s != stepErr || time() - stepErrAt >= 600) { stepErr = s; stepErrAt = time(); log('出错了（' + s + '），下一圈再试'); }
+		if (s != stepErr || time() - stepErrAt >= 600) { stepErr = s; stepErrAt = time(); uerr('step'); log('出错了（' + s + '），下一圈再试'); }
 		return null;
 	}
 }
