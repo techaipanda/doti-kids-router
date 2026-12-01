@@ -13,12 +13,31 @@ TMP=/tmp/doti-install
 ETCD=${DOTI_ETC:-/etc/doti}; SHARE=${DOTI_SHARE:-/usr/share/doti}; UPD_BIN=${DOTI_UPDATER:-/usr/sbin/doti-update}   # 测试用
 
 say() { echo "[一点守护] $*"; }
-# 装不上时匿名告诉服务器卡在哪一步（只有步骤、系统版本、包管理器，不带任何身份；后台发、最多等 8 秒，发不出去不管）
+# 装不上时匿名告诉服务器卡在哪一步：步骤、系统（名称、版本、架构、型号）、包管理器、剩余闪存和内存、原因分类、最后一行出错信息。
+# 不带编号、MAC、IP 等任何身份；后台发、最多等 8 秒，发不出去不管
 STEP=sys
+WHY=""
+cln() { tr -d '\r\n' | tr -c '0-9A-Za-z.,:()/_-' '_' | tr -s '_' | cut -c1-"$1"; }   # 只留查询串里安全的字符（空格等换成 _）
+# 安装输出里认出常见原因：空间、缺包、网络、被系统杀掉（多半内存不够）、包里的脚本、签名
+why_of() {   # why_of 输出文件 [退出码]
+	if grep -qiE 'no space left|only have [0-9]+kb|not enough space|disk full' "$1" 2>/dev/null; then echo nospace
+	elif [ "${2:-0}" -gt 128 ] 2>/dev/null || grep -qiE 'killed|out of memory|cannot allocate|segmentation' "$1" 2>/dev/null; then echo killed
+	elif grep -qiE 'unable to select|no such package|unknown package|cannot find dependency|satisfy_dependencies|incompatible with the architectures' "$1" 2>/dev/null; then echo nopkg
+	elif grep -qiE 'untrusted|signature|bad sig' "$1" 2>/dev/null; then echo trust
+	elif grep -qiE '(pre|post)-install script|script returned|failed to execute' "$1" 2>/dev/null; then echo script
+	elif grep -qiE 'network|failed to download|unable to fetch|temporary error|connection|resolve|timed out|wget returned|i/o error' "$1" 2>/dev/null; then echo net
+	else echo other; fi
+}
+# 联网安装：输出照常显示，同时留一份在 $TMP/out（装不上时认原因、取最后一行出错信息上报）；返回命令自己的退出码
+run() { { "$@" 2>&1; echo $? > "$TMP/rc"; } | tee -a "$TMP/out"; return "$(cat "$TMP/rc" 2>/dev/null || echo 1)"; }
 fail_report() {
 	[ "${DOTI_NOREPORT:-}" = 1 ] && return 0
 	os=$(echo "${v:-}" | tr -cd '0-9A-Za-z.-' | cut -c1-16)
-	( wget -q -T 8 -O /dev/null "${LATEST%latest}fail&s=$STEP&os=$os&pm=${PM:-}" ) >/dev/null 2>&1 &
+	id=$(echo "${DISTRIB_ID:-}" | cln 16); ar=$(echo "${DISTRIB_ARCH:-}" | cln 32)
+	bd=$(cat /tmp/sysinfo/board_name 2>/dev/null | cln 32)
+	fk=$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}'); mk=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)
+	er=""; [ -s "$TMP/out" ] && er=$(grep -iE '^ *(error|\* )|no space|unable to|killed|cannot|failed' "$TMP/out" | grep -viE '^WARNING|^[0-9]+ errors?;' | tail -1 | cln 120)
+	( wget -q -T 8 -O /dev/null "${LATEST%latest}fail&s=$STEP&os=$os&pm=${PM:-}&id=$id&ar=$ar&bd=$bd&fk=${fk:-}&mk=${mk:-}&why=$WHY&er=$er" ) >/dev/null 2>&1 &
 }
 die() { echo "[一点守护] ✗ $*" >&2; fail_report; rm -rf "$TMP"; exit 1; }
 
@@ -150,11 +169,11 @@ inst() {
 		say "系统缺少依赖，联网安装（先用国内镜像）……"
 		for m in $MIRRORS_CN; do
 			mkopkg "$m"
-			if lim 180 mo update >/dev/null 2>&1 && mo install "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
+			if lim 180 mo update >/dev/null 2>&1 && run mo install "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
 		done
 		say "国内镜像不通，改用系统的软件源……"
 		lim 300 opkg update >/dev/null 2>&1 || return 2
-		opkg install "$1"; return
+		run opkg install "$1"; return
 	fi
 	if apk add --allow-untrusted --no-network "$1" > "$TMP/log" 2>&1; then grep -v "^WARNING: opening from cache" "$TMP/log"; return 0; fi
 	say "系统缺少依赖，联网安装（先用国内镜像）……"
@@ -163,11 +182,11 @@ inst() {
 		cat /etc/apk/repositories.d/*.list 2>/dev/null | sed "s#https*://downloads.openwrt.org#$m#" > "$TMP/repos"
 		[ -s "$TMP/repos" ] || continue
 		lim 300 apk update --allow-untrusted --repositories-file "$TMP/repos" >/dev/null 2>&1 || continue
-		if apk add --allow-untrusted --repositories-file "$TMP/repos" "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
+		if run apk add --allow-untrusted --repositories-file "$TMP/repos" "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
 	done
 	say "国内镜像不通，改用系统的软件源……"
 	lim 300 apk update >/dev/null 2>&1 || return 2
-	apk add --allow-untrusted "$1"
+	run apk add --allow-untrusted "$1"
 }
 # 1.2.0 以前的包叫 doti、doti-updater：先卸掉旧包再装（设置、绑定在 /etc/doti，不在包里，卸载不删）
 prev=$(cat "$SHARE/version" 2>/dev/null)   # 原来装着的版本（新装为空；旧包名的也有这个文件）
@@ -188,7 +207,16 @@ say "开始安装……"
 STEP=install
 inst "$TMP/$FILE"; r=$?
 [ $r = 2 ] && STEP=feeds && die "软件源连不上：国内镜像和系统的软件源都连不上，请检查路由器能不能上网，稍后再试"
-[ $r = 0 ] || die "安装失败：常见原因是这台路由器的软件源里没有门铃组件 mosquitto-client-nossl，或空间不够（最低 16MB 闪存、64MB 内存，这样的路由器暂不支持）。请把上面的出错信息发给客服（小程序「一点守护」→「联系客服」）"
+if [ $r != 0 ]; then
+	WHY=$(why_of "$TMP/out" $r)
+	case "$WHY" in
+	nospace) die "安装失败：路由器空间不够（最低 16MB 闪存、64MB 内存）。可以先卸掉不用的软件包再试" ;;
+	killed) die "安装失败：安装过程被系统中止，多半是内存不够（最低 64MB 内存）。可以重启路由器后马上再试一次" ;;
+	nopkg) die "安装失败：这台路由器的软件源里找不到需要的组件（一般是门铃组件 mosquitto-client-nossl）。请把上面的出错信息发给客服（小程序「一点守护」→「联系客服」）" ;;
+	net) die "安装失败：下载依赖时网络中断了，请检查路由器能不能上网，稍后再试" ;;
+	*) die "安装失败：常见原因是这台路由器的软件源里没有门铃组件 mosquitto-client-nossl，或空间不够（最低 16MB 闪存、64MB 内存，这样的路由器暂不支持）。请把上面的出错信息发给客服（小程序「一点守护」→「联系客服」）" ;;
+	esac
+fi
 # 6 升级程序
 upd_step
 rm -rf "$TMP"

@@ -23,7 +23,7 @@ import { make as accountMake } from 'doti.account';
 import { collect as envCollect } from 'doti.env';
 import { cut as errCut, forReport as errsReport, note as errsNote } from 'doti.errs';
 
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 const CLOCK_FIX = 120;
 const TREND_N = 60, TICK = 10, DT_MAX = 120, REAPPLY = 600, BASE_SAVE = 3600, WANT_ON = 3, WANT_OFF = 6, SEG_JITTER = 90, CONFIRM_TICKS = 3, LIMIT_KBPS = 100;   // LIMIT_KBPS：设置里没带限速时网速时的默认
 const cfg = {
@@ -1001,7 +1001,7 @@ function remoteStep(id, c) {
 	// 各 WiFi 密码改动时间：兜底同步时按密码摘要核一遍（LuCI 等别处改的也能发现），平时读记录（改密码时已记）
 	const pwAt = poll || ring ? OPS.pwStamp(id.code, t) : OPS.pwAtOf();
 	const ks = keyState(lastStatus, c.settings, day, pwAt), kstr = sprintf('%J', ks), force = takeMark('report') || ring;
-	const tstr = sprintf('%J', lastSnap?.tags);
+	const tstr = sprintf('%J', lastSnap ? { ...lastSnap.tags, networks: null } : null);   // 网络段的摘要随剩余秒数变，不拿它决定马上报
 	if (force) rm.due = m;
 	else if (kstr != rm.sentKey && !rm.due) rm.due = remoteUrgent(rm.sent, ks) ? m : m + spread(id);
 	else if (tstr != rm.tagsKey && !rm.due) rm.due = m;   // 家人、WiFi 名字这些变了：马上报

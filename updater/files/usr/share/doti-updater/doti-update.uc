@@ -3,7 +3,7 @@
 'use strict';
 import * as fs from 'fs';
 
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const PKG = 'doti-kids-router', UPKG = 'doti-kids-router-updater';
 const cfg = {
 	dir: getenv('DOTI_UPD_DIR') || '/etc/doti-updater',
@@ -587,9 +587,15 @@ function daemon() {
 	const svc = readJson(cfg.etc + '/remote.json', null)?.on === true && (readJson(cfg.etc + '/member.json', null)?.x ?? 0) > now();
 	let catchUp = !ck?.at || now() - ck.at > 86400 || (boot && !svc) ? now() + 300 + int(rnd() * 1500) : 0;
 	if (getenv('DOTI_UPD_ONCE')) catchUp = catchUp ? now() : 0;
+	let told = '';   // 已经安排过补报的升级结果
 	while (true) {
 		const t = now(), id = identity(), lt = localtime(t), sec = lt.hour * 3600 + lt.min * 60 + lt.sec;
 		const c = readJson(F('checkin.json'), null);
+		// 装完（主程序升级、回滚、升级程序换副本）有没报的结果：隔开云端 60 秒的限制主动补报一次，开发管理里马上能看到新版本，
+		// 不等第二天的每日报到。每个结果只安排一次，补报没成功就照常等下一次报到再带上
+		const lu = readJson(F('last.json'), null), su = readJson(F('selfup.json'), null);
+		const un = (lu && !lu.sent ? 'm' + lu.at : '') + (su && !su.sent ? 'u' + su.at : '');
+		if (un && un != told && !catchUp && !retryAt) { told = un; catchUp = max(t, (c?.at ?? 0) + 65); }
 		const want = nowWanted(), flag = want ? nowFlag() : '';
 		const age = guard('装好时间', () => installAge(id.id ?? ''));
 		const daily = c?.day != today(t) && okDay != today(t) && sec >= slot(id.id ?? '') && sec < 6 * 3600;

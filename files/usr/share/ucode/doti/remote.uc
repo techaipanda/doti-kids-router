@@ -51,12 +51,14 @@ export function fnv(s) {
 	for (let i = 0; i < length(s); i++) { h = h ^ ord(s, i); h = (h * 0x01000193) & 0xffffffff; }
 	return sprintf('%08x', h);
 };
-// status：常驻程序这一圈的状态 { at, router, networks }；ks：keyState（网络段的摘要按它算，剩余秒数、已用分钟、网速这些每圈都变的不算）
+// status：常驻程序这一圈的状态 { at, router, networks }；ks：keyState
+// 网络段的摘要按网络状态的全部内容算（网速除外）：剩余秒数、已用时长变了摘要也变，远程刷新时才拿得到最新的剩余时间。
+// 什么时候主动报不看这个摘要（看 keyState），所以剩余秒数每秒在变也不会每秒报
 // wifi：{ kids: [{ key, ssid, on }], parent: { ssid, set } }；parents：家长名单的公开部分（toPublic，不带 me）
 export function snapshotOf(status, settings, wifi, parents, ks) {
 	const J = x => sprintf('%J', x);
 	return { v: SNAP_V, at: status.at, router: status.router, networks: status.networks, settings, wifi, parents,
-		tags: { router: fnv(J(status.router)), networks: fnv(J([ks?.networks, ks?.router])), settings: fnv(J(ks?.vers)), wifi: fnv(J(wifi)), parents: fnv(J(parents)) } };
+		tags: { router: fnv(J(status.router)), networks: fnv(J([ks?.networks, ks?.router, map(status.networks ?? [], n => { const x = { ...n }; delete x.speed; return x; })])), settings: fnv(J(ks?.vers)), wifi: fnv(J(wifi)), parents: fnv(J(parents)) } };
 };
 // 对方手里有的摘要 have（{ 段: 摘要 }）→ 只回变了的段；全都一样回 { same: true }
 export function snapshotDiff(snap, have) {
