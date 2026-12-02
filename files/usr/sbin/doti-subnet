@@ -5,17 +5,23 @@ MARK=/etc/doti/preinstall
 ETC=/etc/doti
 log() { logger -t doti "$*"; echo "[doti] $*"; }
 
-# 已占用的网段
+# 已占用的网段：每行「地址/前缀」（没写前缀的按 /32）
 occupied() {
 	if [ -n "${DOTI_OCCUPIED+x}" ]; then printf '%s\n' $DOTI_OCCUPIED; return; fi
-	ip -4 addr show 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | grep -vE '^127\.'
+	ip -4 addr show 2>/dev/null | awk '/inet /{print $2}' | grep -vE '^127\.'
 }
-# F 的 10.F.0–3 是否和已占用地址冲突
+ip2int() { local IFS=.; set -- $1; echo $(( ($1 << 24) + ($2 << 16) + ($3 << 8) + $4 )); }
+# 10.F.0.0/22（主 LAN 和三个孩子网络）和已占用的哪个网段重叠就算冲突（按网段比：上级是 10.0.0.0/8 这种大网时，
+# 地址不在 10.F.0–3.x 也重叠）。self：不算我们自己的 10.F.0–3.1
 collide() {
-	local f=$1 a filt=cat
-	[ "${2:-}" = self ] && filt="grep -vE ^10\.$f\.[0-3]\.1$"
-	for a in $(occupied | $filt); do
-		case "$a" in 10.$f.0.*|10.$f.1.*|10.$f.2.*|10.$f.3.*) return 0 ;; esac
+	local f=$1 o a p m base
+	base=$(ip2int "10.$f.0.0")
+	for o in $(occupied); do
+		a=${o%%/*}; p=32; [ "$a" != "$o" ] && p=${o#*/}
+		[ "${2:-}" = self ] && case "$a" in 10.$f.[0-3].1) continue ;; esac
+		[ "$p" -gt 22 ] && p=22
+		m=$(( (0xFFFFFFFF << (32 - p)) & 0xFFFFFFFF ))
+		[ $(( $(ip2int "$a") & m )) -eq $(( base & m )) ] && return 0
 	done
 	return 1
 }

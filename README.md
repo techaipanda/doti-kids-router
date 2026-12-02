@@ -59,7 +59,7 @@
 | 项目主页 | [doti.top](https://doti.top/) | [xautlx.github.io/doti-kids-router](https://xautlx.github.io/doti-kids-router/) |
 | 快速开始（刷机建议、不用命令行的装法、核对安装包） | [doti.top/quick-start.html](https://doti.top/quick-start.html) | [xautlx.github.io/doti-kids-router/quick-start.html](https://xautlx.github.io/doti-kids-router/quick-start.html) |
 
-安装包在 [Releases](../../releases)（国内也可以到 gitee 同名仓库的发行版下载）。
+安装包在 [Releases](../../releases)（国内也可以到 gitee 同名仓库的发行版下载），每个版本改了什么见 [更新日志 CHANGELOG.md](CHANGELOG.md)。
 
 ## 为什么做
 

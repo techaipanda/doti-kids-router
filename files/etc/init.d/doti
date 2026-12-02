@@ -16,6 +16,20 @@ start_service() {
 	procd_set_param command "$PROG" bell
 	procd_set_param respawn 3600 30 0
 	procd_close_instance
+	# UDP 通道（电脑版微信只能经 UDP 连路由器）：优先用 ucode 的 socket 模块（24.10 起官方源有）；
+	# 没有就用 LuCI 的 nixio（Lua 版，22.03、23.05）；两样都没有在后台补装，装上后再起
+	udp=""
+	if [ -f /usr/lib/ucode/socket.so ]; then udp=/usr/sbin/doti-udp
+	elif [ -f /usr/lib/lua/nixio.so ] && [ -x /usr/bin/lua ]; then udp=/usr/sbin/doti-udp-lua
+	fi
+	if [ -n "$udp" ]; then
+		procd_open_instance udp
+		procd_set_param command "$udp"
+		procd_set_param respawn 3600 5 0
+		procd_close_instance
+	else
+		/usr/libexec/doti/socket-fix >/dev/null 2>&1 </dev/null 1000>&- &
+	fi
 	# 升级程序没装就在后台补装（包里带着；失败原因写系统日志，管控程序之后每 6 小时再试）；
 	# 关掉继承来的 procd 锁（fd 1000），不然补装期间 enable、restart 都要排队等它
 	[ -x /usr/sbin/doti-update ] || /usr/libexec/doti/updater-fix >/dev/null 2>&1 </dev/null 1000>&- &

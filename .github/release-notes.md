@@ -2,6 +2,8 @@
 
 安装方法、系统要求、绑定步骤、核对安装包，请看 **快速开始**：[doti.top/quick-start.html](https://doti.top/quick-start.html)（国内访问更快）· [GitHub Pages](https://xautlx.github.io/doti-kids-router/quick-start.html)
 
+{CHANGES}
+
 | 文件 | 用途 |
 |---|---|
 | `doti-kids-router_all.ipk` | 主程序，OpenWrt 22.03–24.10 用（`doti-kids-router_{VER}-1_all.ipk` 是同一个文件） |

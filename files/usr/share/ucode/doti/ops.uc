@@ -124,7 +124,7 @@ export function make(d) {
 		return [r[0][0], r[0][1]];
 	}
 
-	// 一条家长命令（ICD §2.10、§4.4）：远程命令和局域网 POST /doti/cmd 都走这里，回 [state, result]。state：done / rejected / expired，
+	// 一条家长命令：远程命令和局域网 POST /doti/cmd 都走这里，回 [state, result]。state：done / rejected / expired，
 	// rejected 的 result.reason 是小写的错误码（superseded 是被别处更新的临时安排顶替）。
 	// x = { code 路由器编号, by 发起人 openid, at 远程命令的发出时间（云端时间，局域网为 null）, base 改设置的版本（远程命令放在外面）, now }
 	const rejected = reason => ['rejected', { reason }];

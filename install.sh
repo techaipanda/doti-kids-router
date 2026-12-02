@@ -219,6 +219,16 @@ if [ $r != 0 ]; then
 fi
 # 6 升级程序
 upd_step
+# 电脑版微信要用的 UDP 通道组件（可选）：先装 ucode 的 socket 模块（24.10 起官方源有）；老系统源里没有就装 LuCI 的 nixio
+# 和 Lua 解释器（Lua 版通道；nixio 只依赖 Lua 的库，不带 lua 命令）。装不上不影响使用，服务启动后还会在后台再试
+udp_ok() { [ -f /usr/lib/ucode/socket.so ] || { [ -f /usr/lib/lua/nixio.so ] && [ -x /usr/bin/lua ]; }; }
+if ! udp_ok; then
+	say "安装电脑版微信要用的 UDP 通道组件（可选）……"
+	if { inst ucode-mod-socket >/dev/null 2>&1; udp_ok; } ||
+		{ [ "$PM" = opkg ] && { [ -f /usr/lib/lua/nixio.so ] || inst luci-lib-nixio >/dev/null 2>&1; } && { [ -x /usr/bin/lua ] || inst lua >/dev/null 2>&1; }; udp_ok; }; then
+		/etc/init.d/doti start >/dev/null 2>&1; say "  已装好"
+	else say "  没装上，不影响使用（电脑版微信连不上路由器，用手机就行）"; fi
+fi
 rm -rf "$TMP"
 if [ "$VIA" = mirror ]; then
 	say "这次是用国内镜像（$MIRROR）补装的依赖，系统的软件源没改。平时也想用国内镜像的话，可以运行："

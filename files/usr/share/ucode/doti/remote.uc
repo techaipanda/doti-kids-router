@@ -41,7 +41,7 @@ export function remember(rec, item) {
 	return { list };
 };
 
-// ---------- 路由器快照（三端同一份结构，ICD §2.9）：在家局域网 GET /doti/snapshot、远程同步上报、小程序缓存都是它 ----------
+// ---------- 路由器快照（三端同一份结构）：在家局域网 GET /doti/snapshot、远程同步上报、小程序缓存都是它 ----------
 // { v, at, tags, router, networks, settings, wifi, parents }：五段各一个摘要 tags，摘要相同就是没变；只放路由器说了算的事，不放任何密码
 export const SNAP_V = 1;
 export const SNAP_PARTS = ['router', 'networks', 'settings', 'wifi', 'parents'];

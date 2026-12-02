@@ -23,7 +23,7 @@ import { make as accountMake } from 'doti.account';
 import { collect as envCollect } from 'doti.env';
 import { cut as errCut, forReport as errsReport, note as errsNote } from 'doti.errs';
 
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 const CLOCK_FIX = 120;
 const TREND_N = 60, TICK = 10, DT_MAX = 120, REAPPLY = 600, BASE_SAVE = 3600, WANT_ON = 3, WANT_OFF = 6, SEG_JITTER = 90, CONFIRM_TICKS = 3, LIMIT_KBPS = 100;   // LIMIT_KBPS：设置里没带限速时网速时的默认
 const cfg = {
@@ -50,13 +50,13 @@ const cfg = {
 };
 
 const log0 = logger('doti');
-let logRing = [];   // 最近 20 行日志（只在内存里）：出错时取出错前的几行当现场（DSN 270）
+let logRing = [];   // 最近 20 行日志（只在内存里）：出错时取出错前的几行当现场
 function log(msg) { push(logRing, '' + msg); if (length(logRing) > 20) shift(logRing); log0(msg); }
 function exists(f) { return fs.stat(f) != null; }
 let vclock = getenv('DOTI_LOOPS') ? +(getenv('DOTI_VSTART') ?? 1000) : null, loops = +(getenv('DOTI_LOOPS') ?? 0);
 function mono() { if (vclock != null) return vclock; const u = fs.readfile('/proc/uptime'); return u ? +split(u, ' ')[0] : time(); }
 function now() { return getenv('DOTI_NOW') ? +getenv('DOTI_NOW') + (vclock != null ? vclock - 1000 : 0) : time(); }
-// 运行错误（DSN 270）：出错的地方调它——照样写日志，再按类型计数（同一说明 60 秒内只算一次、一天最多 10 种），
+// 运行错误：出错的地方调它——照样写日志，再按类型计数（同一说明 60 秒内只算一次、一天最多 10 种），
 // 这一类在这个版本上第一次出现时附出错前的几行；记在内存盘 errors.json，随数据包报到
 let errDirty = false;
 function slice3(a) { const o = []; for (let i = 0; i < 3 && i < length(a); i++) push(o, a[i]); return o; }
@@ -148,6 +148,11 @@ function loadConf(id) {
 }
 function netSettings(c, key) { for (let n in c.settings.networks) if (n.key == key) return n; return null; }
 
+// 主 LAN「地址/前缀」（登记、数据包带给云端，给小程序电脑端找路由器）；读不到回 ''
+function lanCidr() {
+	const a = lanAddr(sh(cfg.uci + ' -q get network.lan.ipaddr 2>/dev/null'), sh(cfg.uci + ' -q get network.lan.netmask 2>/dev/null'));
+	return a.ip && a.prefix ? a.ip + '/' + a.prefix : '';
+}
 // 局域网地址
 function writeAddr(c) {
 	const a = { lan: lanAddr(sh(cfg.uci + ' -q get network.lan.ipaddr 2>/dev/null'), sh(cfg.uci + ' -q get network.lan.netmask 2>/dev/null')),
@@ -545,7 +550,7 @@ function call(id, op, body) {
 	return r;
 }
 
-// 失败重试（LLD §2.11.2）：每种云端请求一个 { fails, next }；到了 next 才再试，失败按退避往后推，成功清零
+// 失败重试：每种云端请求一个 { fails, next }；到了 next 才再试，失败按退避往后推，成功清零
 function retryDue(t, m) { return m >= (t.next ?? 0); }
 function retryFail(t, m, base, cap) { t.fails = (t.fails ?? 0) + 1; t.next = m + backoff(t.fails, base, cap); }
 function retryOk(t) { t.fails = 0; t.next = 0; }
@@ -595,7 +600,7 @@ function register(id, refresh) {
 	try { uv = updaterVersion(); } catch (e) { uv = ''; }
 	const why = refresh ? null : readJson(etc('why.json'), null);
 	const r = call(id, 'register', { id: id.id, key: id.key, code: id.code, recode: true, model: trim(fs.readfile(cfg.sys + '/tmp/sysinfo/model') ?? ''),
-		version: VERSION, ...(hw ? { macHash: hw } : {}), updater: uv, ...(env ? { env } : {}), ...(type(why?.why) == 'string' ? { why: why.why, prev: '' + (why.prev ?? '') } : {}) });
+		version: VERSION, ...(hw ? { macHash: hw } : {}), updater: uv, ...(env ? { env } : {}), ...(lanCidr() ? { lan: lanCidr() } : {}), ...(type(why?.why) == 'string' ? { why: why.why, prev: '' + (why.prev ?? '') } : {}) });
 	if (r?.ok) {
 		if (why) fs.unlink(etc('why.json'));
 		// 编号被别的路由器用了：云端回一个没人用的，还没绑定就改用它（WiFi 名跟着改）；绑定后不改，家长已经认这个名字了
@@ -841,7 +846,7 @@ function inboxStep(id) {
 		if (type(x?.now) == 'int') { applyCheckin(id, x); if (x.wipe) return; }
 	}
 }
-// ---------- 数据包（DSN 270）：业务数据和运行错误由主程序准备，升级程序报到时原样带上 ----------
+// ---------- 数据包：业务数据和运行错误由主程序准备，升级程序报到时原样带上 ----------
 // 每 10 分钟写一次 /tmp/doti/report.json（有新错误时 30 秒内补写）；只写内存盘。
 // 大小有上限：超了先丢现场，再把说明截短，最后不带错误（只标一声），保证不被反复出现的错误撑大
 const REPORT_GAP = 600, REPORT_MAX = 12288, ENV_GAP = 3600;
@@ -863,7 +868,8 @@ function reportBuild(id, c) {
 	const claimed = length(c.parents?.parents ?? []) > 0;
 	const ac = readJson(etc('autocount.json'), null), pb = claimed ? null : readJson(tmp('prebind.json'), null);
 	const er = errsReport(readJson(tmp('errors.json'), null), now());
-	return reportFit({ v: 1, at: now(), version: VERSION, claimed, kidNets: length(filter(keys(on), k => on[k])), memberUntil: c.member?.x ?? 0,
+	const lan = lanCidr();
+	return reportFit({ v: 1, at: now(), version: VERSION, claimed, kidNets: length(filter(keys(on), k => on[k])), memberUntil: c.member?.x ?? 0, ...(lan ? { lan } : {}),
 		...(envCache ? { env: envCache } : {}), ...(type(pb) == 'object' ? { prebind: pb } : {}), ...(type(ac) == 'object' ? { auto: ac } : {}),
 		errs: er.errs, ctx: er.ctx });
 }
@@ -893,7 +899,7 @@ const LOOK_GAP = 30;   // 服务期外孩子查看页刷新最多 30 秒问一�
 function memberOn(c) { return (c.member?.x ?? 0) > now(); }
 function spread(id) { return (ord(id.id, 2) * 256 + ord(id.id, 3)) % 120; }
 
-// 远程命令（ICD §4.4）：类型 → 执行，回 [state, result]。state：done / rejected / expired；和局域网接口共用 ops 的规则
+// 远程命令：类型 → 执行，回 [state, result]。state：done / rejected / expired；和局域网接口共用 ops 的规则
 // 执行一条远程命令，返回回报 { cmdId, state, result }；没法识别的返回 null。同一条执行过的照记下的回报
 function execCmd(id, cmd, cloudNow) {
 	const x = verify(hmacSha256, id.key, cmd, 'cmd', id.id, { clockOk: false })[0];   // 先只验签名，到期按云端时间单独判断

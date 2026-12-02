@@ -84,8 +84,8 @@ for i in 1 2 3; do
 	rule() { uci set firewall.${n}_$1=rule; uci set firewall.${n}_$1.name="DOTI-$n-$1"; uci set firewall.${n}_$1.src=$n; uci set firewall.${n}_$1.proto="$2"; uci set firewall.${n}_$1.dest_port=$3; uci set firewall.${n}_$1.target=ACCEPT; }
 	rule dhcp udp 67-68
 	rule dns 'tcp udp' 53
-	rule hello tcp 8899
-	rule admin tcp 8900
+	rule hello 'tcp udp' 8899
+	rule admin 'tcp udp' 8900
 	rule dnsbl 'tcp udp' 5390-5392
 	PASS=$(randpw)
 	for radio in $(radios); do

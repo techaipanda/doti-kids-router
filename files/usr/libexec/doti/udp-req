@@ -1,0 +1,10 @@
+#!/usr/bin/ucode -S
+// Lua 版 UDP 通道（doti-udp-lua）交请求给 cgi 的入口：udp-req <端口 8899/8900> <来源地址> <请求内容文件>
+// 打印回应内容「状态码\n正文」。和 ucode 版 doti-udp 用同一段代码（doti.udpreq）。
+'use strict';
+import * as fs from 'fs';
+import { handle } from 'doti.udpreq';
+
+const port = +ARGV[0], src = ARGV[1] ?? '', f = ARGV[2] ?? '';
+const body = f != '' ? (fs.readfile(f) ?? '') : '';
+print(handle(port == 8900 ? 8900 : 8899, src, body));

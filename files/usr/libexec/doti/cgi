@@ -250,7 +250,7 @@ function statusNow(c) {
 }
 H.status = (c) => ok(statusNow(c));
 
-// 诊断日志（DSN 270 §3.3）：家长点「发送诊断信息」时小程序来取，最近 200 行一点守护的日志（主程序、升级程序），清理后（MAC、IP、WiFi 名、密码）给小程序转交云端
+// 诊断日志：家长点「发送诊断信息」时小程序来取，最近 200 行一点守护的日志（主程序、升级程序），清理后（MAC、IP、WiFi 名、密码）给小程序转交云端
 H.diag = (c) => {
 	const p = fs.popen((getenv('DOTI_LOGREAD') || 'logread') + ' 2>/dev/null', 'r'), all = [];
 	if (p) { for (let l = p.read('line'); l != null && l != ''; l = p.read('line')) if (index(l, 'doti') >= 0) push(all, rtrim(l, '\n')); p.close(); }
@@ -292,7 +292,7 @@ function noteWho(c, keys, kind) {
 	writeJson(tmp('who.json'), w);
 }
 
-// 路由器快照（ICD §2.9）：常驻程序每圈写的 snapshot.json；它没在跑（文件旧了）就现拼一份。?have=<各段摘要 JSON> 只回变了的段
+// 路由器快照：常驻程序每圈写的 snapshot.json；它没在跑（文件旧了）就现拼一份。?have=<各段摘要 JSON> 只回变了的段
 function snapNow(c) {
 	const s = readJson(tmp('snapshot.json'), null), st = fs.stat(tmp('snapshot.json'));
 	if (s && st && c.now - st.mtime <= STALE) return s;
@@ -303,7 +303,7 @@ function snapNow(c) {
 function haveOf() { const q = query('have'); if (!q) return null; try { return json(replace(q, /%([0-9A-Fa-f][0-9A-Fa-f])/g, (m, h) => chr(hex(h)))); } catch (e) { return null; } }
 H.snapshot = (c) => ok({ snapshot: snapshotDiff(snapNow(c), haveOf()), me: listIndex(parentsList(), c.who) + 1 });
 
-// 家长命令（ICD §2.10）：和远程命令同一个格式 { type, args, base? }、同一套执行（ops.cmd）。成了等常驻程序重读、回新快照；
+// 家长命令：和远程命令同一个格式 { type, args, base? }、同一套执行（ops.cmd）。成了等常驻程序重读、回新快照；
 // 没成按错误码回（STALE 是被别处更新的临时安排顶替，CONFLICT 是规则版本对不上）
 const CMD_ERR = { superseded: 'STALE', keep_one: 'KEEP_ONE', password: 'PASSWORD', no_wifi: 'NO_WIFI', internal: 'INTERNAL' };
 const CMD_WHO = { settings: 'r', wifiToggle: 'w' };

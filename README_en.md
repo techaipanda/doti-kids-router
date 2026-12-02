@@ -59,7 +59,7 @@ No router yet? The mini program has a full demo for both the parent and the kid 
 | Homepage | [xautlx.github.io/doti-kids-router](https://xautlx.github.io/doti-kids-router/?lang=en) | [doti.top](https://doti.top/?lang=en) |
 | Quick Start (flashing tips, installing without a command line, verifying packages) | [xautlx.github.io/doti-kids-router/quick-start.html](https://xautlx.github.io/doti-kids-router/quick-start.html?lang=en) | [doti.top/quick-start.html](https://doti.top/quick-start.html?lang=en) |
 
-Packages are in [Releases](../../releases) (also mirrored to the gitee repository of the same name).
+Packages are in [Releases](../../releases) (also mirrored to the gitee repository of the same name); what changed in each version is in [CHANGELOG.md](CHANGELOG.md) (in Chinese).
 
 ## Why
 
