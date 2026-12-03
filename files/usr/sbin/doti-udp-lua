@@ -59,7 +59,12 @@ local function onPacket(sock, port, pkt, host, sport)
 	if not x then return end
 	local src = FAKE_SRC or host
 	local key, t = src .. ":" .. sport .. "|" .. port .. "|" .. x.id, os.time()
-	if done[key] then return sendAll(sock, host, sport, done[key].out) end
+	local d = done[key]
+	if d then
+		if d.s == t then return end   -- 一次重发带来好几片重复请求：同一秒内只回一遍
+		d.s = t
+		return sendAll(sock, host, sport, d.out)
+	end
 	local p = pending[key]
 	if not p then
 		if count(pending) >= MAX_PENDING then
@@ -78,7 +83,7 @@ local function onPacket(sock, port, pkt, host, sport)
 	for i = 0, p.n - 1 do parts[#parts + 1] = p.got[i] end
 	-- cgi 按 8899 / 8900 分接口：测试时绑的是别的端口，交给 cgi 时仍按这两个算
 	local out = pieces(x.id, handle(port == ADMIN and 8900 or 8899, src, table.concat(parts)))
-	done[key] = { t = os.time(), out = out }
+	done[key] = { t = os.time(), s = os.time(), out = out }
 	sendAll(sock, host, sport, out)
 end
 

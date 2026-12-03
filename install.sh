@@ -78,6 +78,81 @@ done_msg() {   # done_msg 原来的版本（新装为空） 这次的版本
 		fi
 	fi
 }
+# 安装：先不联网装（依赖系统都自带时最快）；缺依赖（一般只缺门铃组件）再联网补。
+# 联网先试国内镜像，用临时配置（只对这次安装生效，不改系统的软件源），限时；不通再用系统原来的软件源。
+# 不按地域判断：路由器不知道自己在哪，按实际连不连得上来选，海外用户镜像不通就自动退回官方源
+# 国内镜像按顺序试：清华（新版本全）、阿里云（还留着 22.03.x，清华等已经下架）。哪个能更新索引就用哪个
+MIRRORS_CN="https://mirrors.tuna.tsinghua.edu.cn/openwrt https://mirrors.aliyun.com/openwrt"
+MIRROR=""
+VIA=""
+# 限时执行：软件源连不上时 opkg update / apk 可能卡很久
+# 计时的子进程不接输出：不然它里面的 sleep 一直占着输出管道，用 | tee、ssh 远程执行时要多等完整个限时才返回
+lim() { s=$1; shift; "$@" & p=$!; ( sleep "$s"; kill "$p" 2>/dev/null ) </dev/null >/dev/null 2>&1 & w=$!; wait "$p"; r=$?; kill "$w" 2>/dev/null; return $r; }
+# opkg 的临时配置：软件源换成镜像（OPKG_CONF_DIR 让它不读系统的 /etc/opkg/*.conf），索引放临时目录
+mkopkg() {   # mkopkg 镜像地址
+	IDX=""
+	rm -rf "$TMP/feeds" "$TMP/lists"; mkdir -p "$TMP/feeds" "$TMP/lists"
+	for f in /etc/opkg/*.conf; do [ -f "$f" ] && sed "s#https*://downloads.openwrt.org#$1#" "$f" > "$TMP/feeds/${f##*/}"; done
+	sed "s#^lists_dir .*#lists_dir ext $TMP/lists#" /etc/opkg.conf > "$TMP/opkg.conf"
+	grep -q '^lists_dir' "$TMP/opkg.conf" || echo "lists_dir ext $TMP/lists" >> "$TMP/opkg.conf"
+}
+mo() { OPKG_CONF_DIR="$TMP/feeds" opkg -f "$TMP/opkg.conf" "$@"; }
+# 这次安装已经取好的索引：空 = 还没取，镜像地址，或 sys（系统的软件源）。后面的包（升级程序、UDP 通道组件）缺依赖时直接用，
+# 不再重新取：慢机器上取一次索引要近一分钟
+IDX=""
+# 先不联网装：索引目录是空的临时配置，不联网，系统已有的官方源索引也不会被用来下载（那样在国内很慢）。
+# 每个包都先这样试：依赖齐全时不用读整份索引（慢机器上读一遍要半分钟多）
+off() {
+	if [ ! -f "$TMP/off.conf" ]; then
+		mkdir -p "$TMP/nolists"
+		sed "s#^lists_dir .*#lists_dir ext $TMP/nolists#" /etc/opkg.conf > "$TMP/off.conf"
+		grep -q '^lists_dir' "$TMP/off.conf" || echo "lists_dir ext $TMP/nolists" >> "$TMP/off.conf"
+	fi
+	opkg -f "$TMP/off.conf" install "$1"
+}
+# inst 包文件或包名：装一个包（主程序、升级程序、UDP 通道组件共用）
+inst() {
+	if [ "$PM" = opkg ]; then
+		off "$1" > "$TMP/log" 2>&1 && { cat "$TMP/log"; return 0; }
+		case "$IDX" in
+		"") ;;
+		sys) run opkg install "$1"; return ;;
+		*) run mo install "$1"; return ;;
+		esac
+		say "系统缺少依赖，联网安装（先用国内镜像）……"
+		for m in $MIRRORS_CN; do
+			mkopkg "$m"
+			lim 180 mo update >/dev/null 2>&1 || continue
+			IDX=$m
+			if run mo install "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
+		done
+		say "国内镜像不通，改用系统的软件源……"
+		lim 300 opkg update >/dev/null 2>&1 || return 2
+		IDX=sys
+		run opkg install "$1"; return
+	fi
+	if apk add --allow-untrusted --no-network "$1" > "$TMP/log" 2>&1; then grep -v "^WARNING: opening from cache" "$TMP/log"; return 0; fi
+	case "$IDX" in
+	"") ;;
+	sys) run apk add --allow-untrusted "$1"; return ;;
+	*) run apk add --allow-untrusted --repositories-file "$TMP/repos" "$1"; return ;;
+	esac
+	say "系统缺少依赖，联网安装（先用国内镜像）……"
+	# 只给取索引限时（中断不伤系统）；真正安装不中途杀掉：慢机器（如 MT7620 上的 25.x）装包、跑安装后脚本要好几分钟，杀掉会留下装了一半的包
+	for m in $MIRRORS_CN; do
+		IDX=""
+		cat /etc/apk/repositories.d/*.list 2>/dev/null | sed "s#https*://downloads.openwrt.org#$m#" > "$TMP/repos"
+		[ -s "$TMP/repos" ] || continue
+		lim 300 apk update --allow-untrusted --repositories-file "$TMP/repos" >/dev/null 2>&1 || continue
+		IDX=$m
+		if run apk add --allow-untrusted --repositories-file "$TMP/repos" "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
+	done
+	say "国内镜像不通，改用系统的软件源……"
+	IDX=""
+	lim 300 apk update >/dev/null 2>&1 || return 2
+	IDX=sys
+	run apk add --allow-untrusted "$1"
+}
 # 只要函数（测试用）
 [ "${DOTI_INSTALL_LIB:-}" = 1 ] && return 0 2>/dev/null
 
@@ -142,52 +217,7 @@ for m in 1 2; do
 done
 [ -n "$ok" ] || die "下载失败或文件校验不对，请稍后再试"
 
-# 5 安装：先不联网装（依赖系统都自带时最快）；缺依赖（一般只缺门铃组件）再联网补。
-# 联网先试国内镜像，用临时配置（只对这次安装生效，不改系统的软件源），限时；不通再用系统原来的软件源。
-# 不按地域判断：路由器不知道自己在哪，按实际连不连得上来选，海外用户镜像不通就自动退回官方源
-# 国内镜像按顺序试：清华（新版本全）、阿里云（还留着 22.03.x，清华等已经下架）。哪个能更新索引就用哪个
-MIRRORS_CN="https://mirrors.tuna.tsinghua.edu.cn/openwrt https://mirrors.aliyun.com/openwrt"
-MIRROR=""
-VIA=""
-# 限时执行：软件源连不上时 opkg update / apk 可能卡很久
-# 计时的子进程不接输出：不然它里面的 sleep 一直占着输出管道，用 | tee、ssh 远程执行时要多等完整个限时才返回
-lim() { s=$1; shift; "$@" & p=$!; ( sleep "$s"; kill "$p" 2>/dev/null ) </dev/null >/dev/null 2>&1 & w=$!; wait "$p"; r=$?; kill "$w" 2>/dev/null; return $r; }
-# opkg 的临时配置：软件源换成镜像（OPKG_CONF_DIR 让它不读系统的 /etc/opkg/*.conf），索引放临时目录
-mkopkg() {   # mkopkg 镜像地址
-	rm -rf "$TMP/feeds" "$TMP/lists"; mkdir -p "$TMP/feeds" "$TMP/lists"
-	for f in /etc/opkg/*.conf; do [ -f "$f" ] && sed "s#https*://downloads.openwrt.org#$1#" "$f" > "$TMP/feeds/${f##*/}"; done
-	sed "s#^lists_dir .*#lists_dir ext $TMP/lists#" /etc/opkg.conf > "$TMP/opkg.conf"
-	grep -q '^lists_dir' "$TMP/opkg.conf" || echo "lists_dir ext $TMP/lists" >> "$TMP/opkg.conf"
-}
-mo() { OPKG_CONF_DIR="$TMP/feeds" opkg -f "$TMP/opkg.conf" "$@"; }
-# inst 包文件：装一个本地包（主程序、升级程序共用）
-inst() {
-	if [ "$PM" = opkg ]; then
-		# 临时配置的索引目录是空的：这一步不联网，系统已有的官方源索引也不会被用来下载（那样在国内很慢）
-		mkopkg "${MIRRORS_CN%% *}"
-		mo install "$1" > "$TMP/log" 2>&1 && { cat "$TMP/log"; return 0; }
-		say "系统缺少依赖，联网安装（先用国内镜像）……"
-		for m in $MIRRORS_CN; do
-			mkopkg "$m"
-			if lim 180 mo update >/dev/null 2>&1 && run mo install "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
-		done
-		say "国内镜像不通，改用系统的软件源……"
-		lim 300 opkg update >/dev/null 2>&1 || return 2
-		run opkg install "$1"; return
-	fi
-	if apk add --allow-untrusted --no-network "$1" > "$TMP/log" 2>&1; then grep -v "^WARNING: opening from cache" "$TMP/log"; return 0; fi
-	say "系统缺少依赖，联网安装（先用国内镜像）……"
-	# 只给取索引限时（中断不伤系统）；真正安装不中途杀掉：慢机器（如 MT7620 上的 25.x）装包、跑安装后脚本要好几分钟，杀掉会留下装了一半的包
-	for m in $MIRRORS_CN; do
-		cat /etc/apk/repositories.d/*.list 2>/dev/null | sed "s#https*://downloads.openwrt.org#$m#" > "$TMP/repos"
-		[ -s "$TMP/repos" ] || continue
-		lim 300 apk update --allow-untrusted --repositories-file "$TMP/repos" >/dev/null 2>&1 || continue
-		if run apk add --allow-untrusted --repositories-file "$TMP/repos" "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
-	done
-	say "国内镜像不通，改用系统的软件源……"
-	lim 300 apk update >/dev/null 2>&1 || return 2
-	run apk add --allow-untrusted "$1"
-}
+# 5 安装
 # 1.2.0 以前的包叫 doti、doti-updater：先卸掉旧包再装（设置、绑定在 /etc/doti，不在包里，卸载不删）
 prev=$(cat "$SHARE/version" 2>/dev/null)   # 原来装着的版本（新装为空；旧包名的也有这个文件）
 old=""

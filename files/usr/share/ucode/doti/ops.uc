@@ -28,8 +28,7 @@ export function make(d) {
 				t.plans[b.key] = { seq: t.seq, date, action: act, at: at ?? now, by: byIdx,
 					...(act == 'open' ? { minutes: b.minutes, until } : {}) };
 			}
-			writeJson(etc('today.json'), t);
-			return true;
+			return writeJson(etc('today.json'), t) ? true : 'INTERNAL';   // 写不进（闪存满、只读）：不能回成功
 		}, now);
 		if (r[1]) return [null, 'INTERNAL'];
 		return r[0] === true ? [true, null] : [null, r[0]];
@@ -38,7 +37,7 @@ export function make(d) {
 	function saveSettings(code, body, now) {
 		const r = withLock(() => {
 			const m = S.merge(settingsNow(code), body, netKeys(), code);
-			if (!m.err && !length(m.conflicts)) writeJson(etc('settings.json'), m.settings);
+			if (!m.err && !length(m.conflicts) && !writeJson(etc('settings.json'), m.settings)) return { err: 'INTERNAL' };
 			return m;
 		}, now);
 		return r[1] ? { err: 'INTERNAL' } : r[0];
@@ -116,7 +115,7 @@ export function make(d) {
 		const r = withLock(() => {
 			const L = readJson(etc('parents.json'), null) ?? d.parents.empty(), before = L.ver;
 			const e = fn(L);
-			if (L.ver != before) writeJson(etc('parents.json'), L);
+			if (L.ver != before && !writeJson(etc('parents.json'), L)) return [null, 'INTERNAL', false];
 			return [L, e ?? null, L.ver != before];
 		}, now ?? (d.now ? d.now() : time()));
 		if (r[1]) return [null, 'INTERNAL'];
