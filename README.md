@@ -11,7 +11,7 @@
 [![Arch](https://img.shields.io/badge/架构-all（纯脚本）-6d4ce8)](#技术特点)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 
-**[项目主页 doti.top](https://doti.top/)** · **[快速开始](https://doti.top/quick-start.html)** · 微信小程序「一点守护」 · [English](README_en.md)
+**[项目主页 doti.top](https://doti.top/?hmsr=github)** · **[快速开始](https://doti.top/quick-start.html?hmsr=github)** · 微信小程序「一点守护」 · [English](README_en.md)
 
 </div>
 
@@ -56,8 +56,8 @@
 
 | | 国内访问更快 | GitHub Pages |
 |---|---|---|
-| 项目主页 | [doti.top](https://doti.top/) | [xautlx.github.io/doti-kids-router](https://xautlx.github.io/doti-kids-router/) |
-| 快速开始（刷机建议、不用命令行的装法、核对安装包） | [doti.top/quick-start.html](https://doti.top/quick-start.html) | [xautlx.github.io/doti-kids-router/quick-start.html](https://xautlx.github.io/doti-kids-router/quick-start.html) |
+| 项目主页 | [doti.top](https://doti.top/?hmsr=github) | [xautlx.github.io/doti-kids-router](https://xautlx.github.io/doti-kids-router/) |
+| 快速开始（刷机建议、不用命令行的装法、核对安装包） | [doti.top/quick-start.html](https://doti.top/quick-start.html?hmsr=github) | [xautlx.github.io/doti-kids-router/quick-start.html](https://xautlx.github.io/doti-kids-router/quick-start.html) |
 
 安装包在 [Releases](../../releases)（国内也可以到 gitee 同名仓库的发行版下载），每个版本改了什么见 [更新日志 CHANGELOG.md](CHANGELOG.md)。
 
