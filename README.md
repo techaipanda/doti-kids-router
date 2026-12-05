@@ -35,11 +35,11 @@
 
 家长端：状态、孩子网络的规则、今天的上网记录、历史统计
 
-![家长端](screenshots/parent@2x.webp)
+![家长端](screenshots/parent-zh@2x.png)
 
 孩子端：加入、网络开放中、网络休息中、找家长要时间
 
-![孩子端](screenshots/kid@2x.webp)
+![孩子端](screenshots/kid-zh@2x.png)
 
 ## 快速开始
 
@@ -151,6 +151,7 @@ python3 build.py --apk   # 再打 dist/doti-kids-router-<版本>-r1.apk、dist/d
 
 - 装不上、用着有问题：提 [issue](../../issues)，写上路由器型号、OpenWrt 版本和安装输出。
 - 使用上的问题和建议：微信小程序「一点守护」→「我的 → 联系客服」。
+- 和其他家长交流、提需求：加入[微信用户群](https://doti.top/quick-start.html?hmsr=github#group)（快速开始页上方显示最新的群二维码）。
 
 ## 许可证
 

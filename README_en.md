@@ -35,11 +35,11 @@ Doti is screen time for kids, handled by your OpenWrt router. The kids' internet
 
 Parent side: status, a kid network's rules, today's usage, usage history
 
-![Parent side](screenshots/parent@2x.webp)
+![Parent side](screenshots/parent-zh@2x.png)
 
 Kid side: joining, network open, network resting, asking a parent for time
 
-![Kid side](screenshots/kid@2x.webp)
+![Kid side](screenshots/kid-zh@2x.png)
 
 ## Quick start
 
