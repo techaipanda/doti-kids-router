@@ -1,4 +1,4 @@
-// 登记时带的系统信息（给兼容性统计）：发行版和版本、平台、型号、芯片、包管理器、闪存和内存；取不到的项不带。
+// 登记时带的系统信息（给兼容性统计）：发行版和版本、平台、型号、芯片、包管理器、无线驱动类型、闪存和内存；取不到的项不带。
 // 字段和升级程序报到带的 env 对齐（升级程序另有开机时长、无线频段数、设备类型数量，这里不带）。
 // 不含家里设备的任何信息。依赖由调用方传入：o = { sys: 系统根目录前缀（测试用）, sh: 跑命令取输出, ubus, overlay, pm }
 'use strict';
@@ -18,6 +18,20 @@ export function chip(sh, ubus) {
 	return type(b?.system) == 'string' ? substr(trim(b.system), 0, 64) : '';
 };
 
+// 无线驱动类型（uci show wireless 里各 wifi-device 的 type，去重排序、逗号分隔）：mac80211 是开源驱动；联发科闭源驱动是 mtwifi 等，一点守护管不了它的 WiFi
+export function wdrv(text) {
+	const devs = {}, ty = {};
+	for (let l in split(text ?? '', '\n')) {
+		let m = match(l, /^wireless\.([^.=]+)=wifi-device$/);
+		if (m) { devs[m[1]] = true; continue; }
+		m = match(l, /^wireless\.([^.=]+)\.type='?([^']*)'?$/);
+		if (m) ty[m[1]] = m[2];
+	}
+	const out = {};
+	for (let d in keys(devs)) out[substr(ty[d] || '?', 0, 16)] = true;
+	return join(',', sort(keys(out)));
+};
+
 export function collect(o) {
 	const sys = o.sys ?? '', e = {}, r = fs.readfile(sys + '/etc/openwrt_release') ?? '';
 	const K = { ID: 'id', RELEASE: 'os', REVISION: 'rev', TARGET: 'target', ARCH: 'arch' };
@@ -31,6 +45,8 @@ export function collect(o) {
 	const c = chip(o.sh, o.ubus);
 	if (c) e.chip = c;
 	e.pm = o.pm || pm(sys);
+	const w = wdrv(o.sh((o.uci ?? 'uci') + ' -q show wireless 2>/dev/null'));
+	if (w) e.wdrv = w;
 	const df = match(o.sh('df -k ' + shq(o.overlay) + ' 2>/dev/null | tail -1'), /[ \t]([0-9]+)[ \t]+[0-9]+[ \t]+([0-9]+)[ \t]+[0-9]+%/);
 	if (df) { e.flashKB = +df[1]; e.flashFreeKB = +df[2]; }
 	const mi = fs.readfile(sys + '/proc/meminfo') ?? '', mt = match(mi, /MemTotal:[ \t]+([0-9]+)/), ma = match(mi, /MemAvailable:[ \t]+([0-9]+)/);

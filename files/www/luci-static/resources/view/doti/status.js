@@ -95,6 +95,50 @@ function good(ok, yes, no) { return E('span', { 'style': 'color:' + (ok ? '#2e9e
 function row(k, v) { return E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '33%' }, k), E('td', { 'class': 'td left' }, v) ]); }
 function table(rows) { return E('table', { 'class': 'table' }, rows); }
 
+// 运行自检（主程序每 10 分钟查一次）：每一项正常打勾；有问题的标红，后面一句怎么办
+var HC_ITEMS = [
+	[ 'web', '网页服务', '小程序在家管理要用。可以试试重启路由器；还不行就重新运行一次安装命令' ],
+	[ 'nft', '防火墙规则', '孩子网络的限速、屏蔽靠它。可以试试重启路由器；还不行就重新运行一次安装命令' ],
+	[ 'mqtt', '门铃组件', '远程管理的操作要靠它及时送到路由器。重新运行一次安装命令会自动补装' ],
+	[ 'wdrv', '无线驱动', '' ],
+	[ 'admin', '家长 WiFi', '配好了但没起来。可以在「网络 → 无线」看看无线是不是关着' ],
+	[ 'kids', '孩子 WiFi', '有孩子网络没起来。可以在「网络 → 无线」看看无线是不是关着' ]
+];
+function ago(t) {
+	var m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+	return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : Math.round(m / 60) + ' 小时前';
+}
+function when(t) {
+	var d = new Date(t * 1000), p = function(n) { return (n < 10 ? '0' : '') + n; };
+	return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function healthSection(h, inst) {
+	if (!h || !Array.isArray(h.bad))
+		return E('div', { 'class': 'cbi-section' }, [ E('h3', {}, '运行自检'), E('p', { 'class': 'dt-muted' }, '一点守护启动 3 分钟后开始自检，之后每 10 分钟一次，请稍后刷新。') ]);
+	var rows = HC_ITEMS.map(function(x) {
+		var bad = h.bad.indexOf(x[0]) >= 0, tip = x[2];
+		if (x[0] == 'wdrv') {
+			var drv = h.wdrv || (inst && inst.wdrv) || '';
+			tip = '这台路由器的无线驱动是 ' + (drv || '未知') + '（不是开源的 mac80211），一点守护管不了它的 WiFi：家长 WiFi、孩子 WiFi 都出不来。建议换用开源驱动（mt76）的固件，比如 OpenWrt 官方固件或文件名带 ubootmod 的版本';
+			return row(x[1], bad ? [ good(false, '', '不支持'), E('div', { 'class': 'dt-muted', 'style': 'margin-top:4px' }, tip) ] : good(true, '正常' + (drv ? '（' + drv + '）' : ''), ''));
+		}
+		if ((x[0] == 'admin' || x[0] == 'kids') && h.bad.indexOf('wdrv') >= 0) tip = '无线驱动不支持，见上一行';
+		return row(x[1], bad ? [ good(false, '', '有问题'), E('div', { 'class': 'dt-muted', 'style': 'margin-top:4px' }, tip) ] : good(true, '正常', ''));
+	});
+	var udpOk = !Array.isArray(h.opt) || h.opt.indexOf('udp') < 0;
+	rows.push(row('电脑版微信通道（可选）', udpOk ? good(true, '正常', '') : E('span', { 'class': 'dt-orange', 'style': 'font-weight:600' }, '没装上，只影响电脑版微信在家管理，手机不受影响')));
+	if (inst && inst.at) {
+		var src = inst.via == 'mirror' ? '依赖从国内镜像补装' : inst.via == 'sys' ? '依赖从系统自带的软件源补装' : '依赖本来就齐';
+		rows.push(row('这次安装', when(inst.at) + '，用时 ' + (inst.dur || 0) + ' 秒，' + src));
+	}
+	var n = h.bad.length;
+	return E('div', { 'class': 'cbi-section' }, [
+		E('h3', {}, '运行自检'),
+		E('p', {}, [ n ? good(false, '', n + ' 项有问题，下面标红的是原因和办法') : good(true, '各项都正常', ''), E('span', { 'class': 'dt-muted' }, '（' + ago(h.at) + '检查）') ]),
+		table(rows)
+	]);
+}
+
 // 二维码下面的说明：「家长 WiFi：DOTI-xxxx-ADMIN」「微信小程序：一点守护」
 function qrLabel(k, v, mono) {
 	return E('div', { 'class': 'dt-lbl' }, [ k, E('b', mono ? { 'class': 'dt-mono' } : {}, v) ]);
@@ -211,7 +255,8 @@ return view.extend({
 					row('家长 WiFi', wifi),
 					row('绑定', d.parents ? good(true, '已绑定，' + d.parents + ' 位家人', '') : '还没绑定')
 				])
-			])
+			]),
+			healthSection(d.health, d.install)
 		]);
 	},
 

@@ -10,6 +10,7 @@ https://ghproxy.net/https://github.com/$REPO/releases/download
 https://github.com/$REPO/releases/download}"
 TMP=/tmp/doti-install
 
+OPKG_D=${DOTI_OPKG_D:-/etc/opkg}; APK_D=${DOTI_APK_D:-/etc/apk/repositories.d}   # 系统软件源配置目录（测试用）
 ETCD=${DOTI_ETC:-/etc/doti}; SHARE=${DOTI_SHARE:-/usr/share/doti}; UPD_BIN=${DOTI_UPDATER:-/usr/sbin/doti-update}   # 测试用
 
 say() { echo "[一点守护] $*"; }
@@ -88,11 +89,17 @@ VIA=""
 # 限时执行：软件源连不上时 opkg update / apk 可能卡很久
 # 计时的子进程不接输出：不然它里面的 sleep 一直占着输出管道，用 | tee、ssh 远程执行时要多等完整个限时才返回
 lim() { s=$1; shift; "$@" & p=$!; ( sleep "$s"; kill "$p" 2>/dev/null ) </dev/null >/dev/null 2>&1 & w=$!; wait "$p"; r=$?; kill "$w" 2>/dev/null; return $r; }
+# 取软件列表（upd 限时秒数 命令…）：个别源取不到也算成功，只要取到了任何一份列表——
+# 自己编译的固件（内核模块目录在公共源上没有）、加了第三方源的系统，update 会因为一两个源 404 返回失败，其实别的源都取到了，依赖照样装得上
+upd() {
+	lim "$@" > "$TMP/upd" 2>&1 && return 0
+	grep -qE 'Updated list of available packages|[1-9][0-9]* distinct packages available' "$TMP/upd"
+}
 # opkg 的临时配置：软件源换成镜像（OPKG_CONF_DIR 让它不读系统的 /etc/opkg/*.conf），索引放临时目录
 mkopkg() {   # mkopkg 镜像地址
 	IDX=""
 	rm -rf "$TMP/feeds" "$TMP/lists"; mkdir -p "$TMP/feeds" "$TMP/lists"
-	for f in /etc/opkg/*.conf; do [ -f "$f" ] && sed "s#https*://downloads.openwrt.org#$1#" "$f" > "$TMP/feeds/${f##*/}"; done
+	for f in "$OPKG_D"/*.conf; do [ -f "$f" ] && sed "s#https*://downloads.openwrt.org#$1#" "$f" > "$TMP/feeds/${f##*/}"; done
 	sed "s#^lists_dir .*#lists_dir ext $TMP/lists#" /etc/opkg.conf > "$TMP/opkg.conf"
 	grep -q '^lists_dir' "$TMP/opkg.conf" || echo "lists_dir ext $TMP/lists" >> "$TMP/opkg.conf"
 }
@@ -119,15 +126,21 @@ inst() {
 		sys) run opkg install "$1"; return ;;
 		*) run mo install "$1"; return ;;
 		esac
+		if ! cat "$OPKG_D"/*.conf 2>/dev/null | grep -q 'downloads.openwrt.org'; then
+			say "系统缺少依赖，联网安装……"
+			upd 300 opkg update || return 2
+			IDX=sys
+			run opkg install "$1"; return
+		fi
 		say "系统缺少依赖，联网安装（先用国内镜像）……"
 		for m in $MIRRORS_CN; do
 			mkopkg "$m"
-			lim 180 mo update >/dev/null 2>&1 || continue
+			upd 180 mo update || continue
 			IDX=$m
 			if run mo install "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
 		done
 		say "国内镜像不通，改用系统的软件源……"
-		lim 300 opkg update >/dev/null 2>&1 || return 2
+		upd 300 opkg update || return 2
 		IDX=sys
 		run opkg install "$1"; return
 	fi
@@ -137,21 +150,36 @@ inst() {
 	sys) run apk add --allow-untrusted "$1"; return ;;
 	*) run apk add --allow-untrusted --repositories-file "$TMP/repos" "$1"; return ;;
 	esac
+	# 系统的源不是官方下载站（ImmortalWrt 等自带国内源）：不换镜像，直接用系统的
+	if ! cat "$APK_D"/*.list 2>/dev/null | grep -q 'downloads.openwrt.org'; then
+		say "系统缺少依赖，联网安装……"
+		upd 300 apk update || return 2
+		IDX=sys
+		run apk add --allow-untrusted "$1"; return
+	fi
 	say "系统缺少依赖，联网安装（先用国内镜像）……"
 	# 只给取索引限时（中断不伤系统）；真正安装不中途杀掉：慢机器（如 MT7620 上的 25.x）装包、跑安装后脚本要好几分钟，杀掉会留下装了一半的包
 	for m in $MIRRORS_CN; do
 		IDX=""
-		cat /etc/apk/repositories.d/*.list 2>/dev/null | sed "s#https*://downloads.openwrt.org#$m#" > "$TMP/repos"
+		cat "$APK_D"/*.list 2>/dev/null | sed "s#https*://downloads.openwrt.org#$m#" > "$TMP/repos"
 		[ -s "$TMP/repos" ] || continue
-		lim 300 apk update --allow-untrusted --repositories-file "$TMP/repos" >/dev/null 2>&1 || continue
+		upd 300 apk update --allow-untrusted --repositories-file "$TMP/repos" || continue
 		IDX=$m
 		if run apk add --allow-untrusted --repositories-file "$TMP/repos" "$1"; then VIA=mirror; MIRROR=$m; return 0; fi
 	done
 	say "国内镜像不通，改用系统的软件源……"
 	IDX=""
-	lim 300 apk update >/dev/null 2>&1 || return 2
+	upd 300 apk update || return 2
 	IDX=sys
 	run apk add --allow-untrusted "$1"
+}
+# 各 wifi-device 的 type 去重、逗号分隔（mac80211 = 开源驱动）
+wdrv_of() { uci -q show wireless 2>/dev/null | sed -nE "s/^wireless\.[^.]+\.type='?([^']*)'?$/\1/p" | sort -u | tr '\n' ',' | sed 's/,$//'; }
+# 装好后留下这次安装的情况，主程序报到时带上（云端看装得顺不顺）：什么时候、花了几秒、依赖从哪补装（mirror 国内镜像 / sys 系统的源 / 空 = 没联网）、无线驱动
+inst_note() {
+	via=""; [ "$VIA" = mirror ] && via=mirror; [ -z "$via" ] && [ "$IDX" = sys ] && via=sys
+	mkdir -p "$ETCD" && printf '{"at":%s,"dur":%s,"ver":"%s","pm":"%s","via":"%s","wdrv":"%s"}\n' \
+		"$(date +%s)" "$(( $(date +%s) - ${START:-$(date +%s)} ))" "$1" "$PM" "$via" "$WDRV" > "$ETCD/install.json"
 }
 # 只要函数（测试用）
 [ "${DOTI_INSTALL_LIB:-}" = 1 ] && return 0 2>/dev/null
@@ -174,6 +202,18 @@ else die "没找到软件包管理器（opkg 或 apk），这个系统装不了"
 nft -v >/dev/null 2>&1 || command -v fw4 >/dev/null 2>&1 || die "这个系统没有 firewall4（nftables），一点守护需要官方 OpenWrt 22.03 及以上"
 free=$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')
 [ -n "$free" ] && [ "$free" -lt 800 ] && die "路由器剩余空间只有 ${free}KB，至少要 800KB（一点守护和它要的门铃组件 mosquitto-client-nossl；最低配置 16MB 闪存、64MB 内存）"
+
+# 无线驱动：一点守护靠开源无线驱动（mac80211）管 WiFi；联发科闭源驱动（mtwifi 等，常见于 mt798x 民间固件）的 WiFi 功能用不了。
+# 只提示、照样装（屏蔽名单等其他功能也许能用；装上后自检会报给我们，看要不要支持）
+START=$(date +%s)
+WDRV=$(wdrv_of)
+case ",$WDRV," in
+,,|,mac80211,) ;;
+*) say "★ 注意：这台路由器的无线驱动是 $WDRV，不是开源驱动 mac80211（常见于联发科 mt798x 的闭源驱动固件）。"
+   say "  一点守护的家长 WiFi、孩子 WiFi 可能起不来，手机连不上就没法绑定。建议换用开源驱动的固件（如官方 OpenWrt / ImmortalWrt，型号选带 ubootmod 的）。"
+   say "  这次照样安装，10 秒后开始……"
+   sleep "${DOTI_WARN_WAIT:-10}" ;;
+esac
 
 # 2 刚开机时网络和防火墙还在初始化，这时下载容易失败
 up=$(cut -d. -f1 /proc/uptime)
@@ -265,4 +305,5 @@ if [ "$VIA" = mirror ]; then
 	if [ "$PM" = apk ]; then say "  sed -i 's#https*://downloads.openwrt.org#$MIRROR#' /etc/apk/repositories.d/distfeeds.list"
 	else say "  sed -i 's#https*://downloads.openwrt.org#$MIRROR#' /etc/opkg/distfeeds.conf"; fi
 fi
+inst_note "$ver"
 done_msg "$prev" "$ver"

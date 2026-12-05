@@ -21,9 +21,10 @@ import { backoff, post as cloudPost, url as cloudUrl } from 'doti.cloud';
 import { hexRand, lanAddr, logger, sh } from 'doti.sys';
 import { make as accountMake } from 'doti.account';
 import { collect as envCollect } from 'doti.env';
+import { check as hcCheck } from 'doti.health';
 import { cut as errCut, forReport as errsReport, note as errsNote } from 'doti.errs';
 
-const VERSION = '2.3.1';
+const VERSION = '2.3.2';
 const CLOCK_FIX = 120;
 const TREND_N = 60, TICK = 10, DT_MAX = 120, REAPPLY = 600, BASE_SAVE = 3600, WANT_ON = 3, WANT_OFF = 6, SEG_JITTER = 90, CONFIRM_TICKS = 3, LIMIT_KBPS = 100;   // LIMIT_KBPS：设置里没带限速时网速时的默认
 const cfg = {
@@ -565,7 +566,7 @@ function updaterVersion() {
 function envSafe() {
 	try {
 		if (getenv('DOTI_ENV_FAIL')) die('DOTI_ENV_FAIL');
-		return envCollect({ sys: cfg.sys, sh, ubus: cfg.ubus, overlay: cfg.overlay, pm: cfg.pm });
+		return envCollect({ sys: cfg.sys, sh, ubus: cfg.ubus, uci: wifiBins().uci, overlay: cfg.overlay, pm: cfg.pm });
 	} catch (e) {
 		log('采集系统信息出错，这次登记不带：' + e);
 		return null;
@@ -849,8 +850,33 @@ function inboxStep(id) {
 // ---------- 数据包：业务数据和运行错误由主程序准备，升级程序报到时原样带上 ----------
 // 每 10 分钟写一次 /tmp/doti/report.json（有新错误时 30 秒内补写）；只写内存盘。
 // 大小有上限：超了先丢现场，再把说明截短，最后不带错误（只标一声），保证不被反复出现的错误撑大
-const REPORT_GAP = 600, REPORT_MAX = 12288, ENV_GAP = 3600;
-let reportAt = -1e9, envCache = null, envAt = -1e9;
+const REPORT_GAP = 600, REPORT_MAX = 12288, ENV_GAP = 3600, HC_WAIT = 180;
+let reportAt = -1e9, envCache = null, envAt = -1e9, hcCache = null;
+const hcStart = mono();
+// 运行自检（doti.health）：跟数据包一起每 10 分钟做一次，结果另存 /tmp/doti/health.json 给后台状态页看；主程序刚启动的 3 分钟里不做（网页服务、防火墙规则可能还在起）。出任何错都只是不带
+function hcSafe(id, c) {
+	try {
+		const b = wifiBins(), o = wifiLoad(b), up = {};
+		let st = null;
+		try { st = json(sh(b.ubus + ' call network.wireless status 2>/dev/null') || 'null'); } catch (e) { st = null; }
+		if (type(st) == 'object') for (let r in keys(st)) for (let i in st[r]?.interfaces ?? []) if (i?.section && i?.ifname) up[i.section] = true;
+		const pa = filter(parentIfaces(o, id.code), f => f.ours && f.disabled != '1');
+		let kw = 0, ku = 0;
+		for (let n in c.nets ?? []) {
+			const fs2 = filter(ifacesOf(o, kidNet(n.key)), f => f.disabled != '1');
+			if (!length(fs2)) continue;
+			kw++;
+			if (length(filter(fs2, f => up[f.sec]))) ku++;
+		}
+		const h = hcCheck({ stat: p => !!fs.stat(cfg.sys + p), sh, ubus: cfg.ubus, nft: cfg.nft, wdrv: envCache?.wdrv ?? '',
+			adminWant: length(pa), adminUp: length(filter(pa, f => up[f.sec])), kidsWant: kw, kidsUp: ku });
+		try { writeJson(tmp('health.json'), { ...h, at: now(), wdrv: envCache?.wdrv ?? '' }); } catch (e) {}
+		return h;
+	} catch (e) {
+		log('运行自检出错，这次不带：' + e);
+		return null;
+	}
+}
 function reportFit(r) {
 	if (length(sprintf('%J', r)) <= REPORT_MAX) return r;
 	if (length(r.ctx ?? [])) { r.ctx = []; r.ctxDropped = true; if (length(sprintf('%J', r)) <= REPORT_MAX) return r; }
@@ -858,24 +884,27 @@ function reportFit(r) {
 	if (length(sprintf('%J', r)) <= REPORT_MAX) return r;
 	r.errs = {}; r.errsDropped = true;
 	if (length(sprintf('%J', r)) <= REPORT_MAX) return r;
-	delete r.prebind; delete r.auto; delete r.env; r.trimmed = true;
+	delete r.prebind; delete r.auto; delete r.env; delete r.inst; r.trimmed = true;
 	return r;
 }
 function reportBuild(id, c) {
 	const m = mono();
 	if (envCache == null || m - envAt >= ENV_GAP) { envCache = envSafe(); envAt = m; }
+	if (m - hcStart >= HC_WAIT) hcCache = hcSafe(id, c);
+	const inst = readJson(etc('install.json'), null);   // 安装脚本留的这次安装的情况（install.sh）
 	const on = wifiState(wifiBins(), map(c.nets, n => n.key)) ?? {};
 	const claimed = length(c.parents?.parents ?? []) > 0;
 	const ac = readJson(etc('autocount.json'), null), pb = claimed ? null : readJson(tmp('prebind.json'), null);
 	const er = errsReport(readJson(tmp('errors.json'), null), now());
 	const lan = lanCidr();
 	return reportFit({ v: 1, at: now(), version: VERSION, claimed, kidNets: length(filter(keys(on), k => on[k])), memberUntil: c.member?.x ?? 0, ...(lan ? { lan } : {}),
-		...(envCache ? { env: envCache } : {}), ...(type(pb) == 'object' ? { prebind: pb } : {}), ...(type(ac) == 'object' ? { auto: ac } : {}),
+		...(envCache ? { env: envCache } : {}), ...(hcCache ? { hc: hcCache } : {}), ...(type(inst) == 'object' ? { inst } : {}), ...(type(pb) == 'object' ? { prebind: pb } : {}), ...(type(ac) == 'object' ? { auto: ac } : {}),
 		errs: er.errs, ctx: er.ctx });
 }
 function reportStep(id, c) {
 	const m = mono();
-	if (m - reportAt < REPORT_GAP && !(errDirty && m - reportAt >= 30)) return;
+	// 第一次自检到点（启动 3 分钟）也马上写一次，后台状态页不用等 10 分钟
+	if (m - reportAt < REPORT_GAP && !(errDirty && m - reportAt >= 30) && !(hcCache == null && m - hcStart >= HC_WAIT)) return;
 	reportAt = m; errDirty = false;
 	try { writeJson(tmp('report.json'), reportBuild(id, c)); } catch (e) { log('数据包没写上：' + e); }
 }
@@ -1115,7 +1144,8 @@ function info() {
 	return { version: VERSION, released: trim(fs.readfile('/usr/share/doti/released') ?? ''), updater: updaterVersion(), running: exists(tmp('running')) && !!st && now() - st.mtime < 90,
 		code: id.code ?? '', registered: !!id.registered, parents: length(readJson(etc('parents.json'), null)?.parents ?? []), kidNets: length(nets()),
 		parentWifi: adminSsid(id.code), claimLeft: bound() ? 0 : claimLeft(mono()), lastCheckin: ck?.at ?? 0, rootTemp: rootTempNote(),
-		...(up ? { lastUpgrade: { from: up.prev, to: up.to, result: up.result, reason: up.reason ?? '', at: up.at } } : {}) };
+		...(up ? { lastUpgrade: { from: up.prev, to: up.to, result: up.result, reason: up.reason ?? '', at: up.at } } : {}),
+		health: readJson(tmp('health.json'), null), install: readJson(etc('install.json'), null) };
 }
 
 // ---------- 命令 ----------
