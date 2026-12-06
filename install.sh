@@ -115,12 +115,16 @@ off() {
 		sed "s#^lists_dir .*#lists_dir ext $TMP/nolists#" /etc/opkg.conf > "$TMP/off.conf"
 		grep -q '^lists_dir' "$TMP/off.conf" || echo "lists_dir ext $TMP/nolists" >> "$TMP/off.conf"
 	fi
-	opkg -f "$TMP/off.conf" install "$1"
+	opkg -f "$TMP/off.conf" "$@"
 }
+# 不联网装成没成：有的 opkg（Kwrt 25.12 带的 2025-11 版）缺依赖也返回成功、照样把包装上，只在输出里说找不到依赖，
+# 所以先 --noaction 试一遍，输出里没有缺依赖才真装；缺依赖就直接联网补（不先装一个缺依赖的包）
+offok() { off --noaction install "$1" > "$TMP/log" 2>&1 && ! grep -qiE 'cannot find dependency|cannot satisfy' "$TMP/log" &&
+	off install "$1" > "$TMP/log" 2>&1 && ! grep -qiE 'cannot find dependency|cannot satisfy' "$TMP/log"; }
 # inst 包文件或包名：装一个包（主程序、升级程序、UDP 通道组件共用）
 inst() {
 	if [ "$PM" = opkg ]; then
-		off "$1" > "$TMP/log" 2>&1 && { cat "$TMP/log"; return 0; }
+		offok "$1" && { cat "$TMP/log"; return 0; }
 		case "$IDX" in
 		"") ;;
 		sys) run opkg install "$1"; return ;;

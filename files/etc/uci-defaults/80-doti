@@ -23,6 +23,8 @@ has() { grep -qs "$1" /lib/netifd/hostapd.sh && [ -n "$HAPD" ] && grep -qs "$1" 
 roam() { has rrm_neighbor_report && uci set wireless.$1.ieee80211k=1; }
 randpw() { tr -dc 0-9 < /dev/urandom 2>/dev/null | head -c 8; }
 radios() { uci show wireless | sed -nE "s/^wireless\.([^.=]+)=wifi-device$/\1/p"; }
+# 6GHz 只许 WPA3（SAE），家长 WiFi 不加密、孩子 WiFi 用 WPA2，放上去 hostapd 起不来，这类射频不建热点
+is6g() { [ "$(uci -q get wireless.$1.band)" = 6g ]; }
 
 # 3 国家码
 CC=""; RADIO_ON=0
@@ -90,6 +92,7 @@ for i in 1 2 3; do
 	PASS=$(randpw)
 	for radio in $(radios); do
 		s=${n}_$radio
+		if is6g $radio; then uci -q delete wireless.$s; continue; fi
 		if [ -n "$(uci -q get wireless.$s)" ]; then roam $s; continue; fi
 		uci set wireless.$s=wifi-iface
 		uci set wireless.$s.device=$radio
@@ -102,7 +105,13 @@ for i in 1 2 3; do
 		roam $s
 		if [ "$(uci -q get wireless.$radio.disabled)" = "1" ]; then
 			uci -q delete wireless.$radio.disabled
-			[ -n "$CC" ] && ! uci -q get wireless.$radio.country >/dev/null && uci set wireless.$radio.country=$CC
+			if [ -n "$CC" ] && ! uci -q get wireless.$radio.country >/dev/null; then
+				uci set wireless.$radio.country=$CC
+				# 较老的系统（如 22.03）里 CN 的 36–64 信道要先做雷达检测，误报雷达时 5GHz 热点整个起不来；刚打开的射频改用 149
+				if [ "$CC" = CN ] && [ "$(uci -q get wireless.$radio.band)" = 5g ]; then
+					case "$(uci -q get wireless.$radio.channel)" in 36|40|44|48|52|56|60|64) uci set wireless.$radio.channel=149 ;; esac
+				fi
+			fi
 			for d in $(uci show wireless | sed -nE "s/^wireless\.([^.=]+)\.device='$radio'$/\1/p"); do
 				[ "$d" != "$s" ] && noenc $d && uci set wireless.$d.disabled=1
 			done
@@ -120,6 +129,7 @@ if [ ! -f "$ETC/admin-wifi" ]; then
 	for d in $OPEN; do uci set wireless.$d.ssid="$ASSID"; log "家长 WiFi $ASSID（原 WiFi 没密码，改名）"; done
 	for radio in $(radios); do
 		[ "$(uci -q get wireless.$radio.disabled)" = "1" ] && continue
+		is6g $radio && continue
 		HAS=""
 		for d in $OPEN; do [ "$(uci -q get wireless.$d.device)" = "$radio" ] && HAS=1; done
 		[ -n "$HAS" ] && continue

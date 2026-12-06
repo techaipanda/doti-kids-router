@@ -24,7 +24,7 @@ import { collect as envCollect } from 'doti.env';
 import { check as hcCheck } from 'doti.health';
 import { cut as errCut, forReport as errsReport, note as errsNote } from 'doti.errs';
 
-const VERSION = '2.3.2';
+const VERSION = '2.3.3';
 const CLOCK_FIX = 120;
 const TREND_N = 60, TICK = 10, DT_MAX = 120, REAPPLY = 600, BASE_SAVE = 3600, WANT_ON = 3, WANT_OFF = 6, SEG_JITTER = 90, CONFIRM_TICKS = 3, LIMIT_KBPS = 100;   // LIMIT_KBPS：设置里没带限速时网速时的默认
 const cfg = {
@@ -56,6 +56,7 @@ function log(msg) { push(logRing, '' + msg); if (length(logRing) > 20) shift(log
 function exists(f) { return fs.stat(f) != null; }
 let vclock = getenv('DOTI_LOOPS') ? +(getenv('DOTI_VSTART') ?? 1000) : null, loops = +(getenv('DOTI_LOOPS') ?? 0);
 function mono() { if (vclock != null) return vclock; const u = fs.readfile('/proc/uptime'); return u ? +split(u, ' ')[0] : time(); }
+const runStart = mono();   // 程序启动时刻（开机时长）：启动后一段时间内的「还没起来」不算错
 function now() { return getenv('DOTI_NOW') ? +getenv('DOTI_NOW') + (vclock != null ? vclock - 1000 : 0) : time(); }
 // 运行错误：出错的地方调它——照样写日志，再按类型计数（同一说明 60 秒内只算一次、一天最多 10 种），
 // 这一类在这个版本上第一次出现时附出错前的几行；记在内存盘 errors.json，随数据包报到
@@ -273,10 +274,11 @@ function blockTick(c) {
 		if (changed) log('屏蔽名单更新：v' + (d[1]?.ver ?? 0) + '，' + join(' ', map(c.settings.networks ?? [], n => n.key + ':' + join('/', n.block?.categories ?? []) + (length(n.block?.off ?? []) ? '(关 ' + length(n.block.off) + ')' : ''))) + '，自定义 ' + length(custom));
 		blkConf = all;
 	}
-	// 只转在跑的那几个网络；某个网络的屏蔽 DNS 没在跑，这个网络先用系统 DNS
+	// 只转在跑的那几个网络；某个网络的屏蔽 DNS 没在跑，这个网络先用系统 DNS。
+	// 程序启动 10 分钟内不记错（按程序启动算，不按开机算：装到开机很久的路由器上时，DNS 进程刚被拉起来还没就绪）
 	const ports = {}, devs = [];
 	for (let n in c.nets) if (index(NET_KEYS, n.key) >= 0 && dnsAlive(n.key)) { push(devs, n.dev); ports[n.dev] = dnsPort(n.key); }
-		else if (index(NET_KEYS, n.key) >= 0 && mono() > 600) errNote('dns', n.key + ' 的屏蔽名单 DNS 没在跑，先用系统 DNS');
+		else if (index(NET_KEYS, n.key) >= 0 && mono() - runStart > 600) errNote('dns', n.key + ' 的屏蔽名单 DNS 没在跑，先用系统 DNS');
 	sort(devs);
 	// 拦加密 DNS 的网络（家长打开了「拦截加密 DNS」，即 allowDoh 为假）；默认放行，DNS 照样走屏蔽名单
 	const guard = filter(devs, x => { for (let n in c.nets) if (n.dev == x) return !(netSettings(c, n.key)?.allowDoh ?? ALLOW_DOH_DEFAULT); return false; });
