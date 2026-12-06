@@ -21,7 +21,7 @@ import { collect as envCollect } from 'doti.env';
 import { check as hcCheck } from 'doti.health';
 import { note as errsNote } from 'doti.errs';
 
-const VERSION = '3.0.0';
+const VERSION = '3.0.1';
 const TREND_N = 60, TICK = 10, DT_MAX = 120, REAPPLY = 600, BASE_SAVE = 3600, WANT_ON = 3, WANT_OFF = 6, SEG_JITTER = 90, CONFIRM_TICKS = 3, LIMIT_KBPS = 100;
 const cfg = {
 	nft: getenv('DOTI_NFT') || 'nft',

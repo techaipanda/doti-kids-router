@@ -220,7 +220,7 @@ H.claim = (c) => {
 			const labels = type(b.labels) == 'object' ? b.labels : {};
 			const tpls = type(b.templates) == 'object' ? b.templates : {};
 			s = { ...s, networks: map(s.networks, n => {
-				const tpl = TEMPLATES[tpls[n.key]] ? tpls[n.key] : (TEMPLATES[b.template] ? b.template : null);
+				const tpl = (type(tpls[n.key]) == 'string' && TEMPLATES[tpls[n.key]]) ? tpls[n.key] : ((type(b.template) == 'string' && TEMPLATES[b.template]) ? b.template : null);
 				const base = tpl ? fromTemplate(tpl, n.key, n.name, n.ver) : n;
 				const nm = cleanText(labels[n.key] ?? '', NAME_MAX);
 				return nm ? { ...base, name: nm } : base;

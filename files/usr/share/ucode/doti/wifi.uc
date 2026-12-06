@@ -60,7 +60,12 @@ export function validPassword(pw) { return type(pw) == 'string' && !!match(pw, /
 export function validSsid(ssid) {
 	if (type(ssid) != 'string') return false;
 	const s = trim(ssid);
-	return length(s) >= 1 && length(s) <= 32 && !match(s, /[\x00-\x1f\x7f]/);
+	if (length(s) < 1 || length(s) > 32) return false;
+	for (let i = 0; i < length(s); i++) {
+		const b = ord(s, i);
+		if (b < 0x20 || b == 0x7f) return false;
+	}
+	return true;
 };
 
 export function randDigits(n) {
