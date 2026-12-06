@@ -11,7 +11,7 @@
 [![Arch](https://img.shields.io/badge/arch-all%20(pure%20script)-6d4ce8)](#technical-features)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 
-**[Homepage doti.top](https://doti.top/?lang=en&hmsr=github)** · **[Quick Start](https://doti.top/quick-start.html?lang=en&hmsr=github)** · WeChat mini program “一点守护” · [中文](README.md)
+**[Homepage doti.top](https://doti.top/?lang=en&hmsr=oss)** · **[Quick Start](https://doti.top/quick-start.html?lang=en&hmsr=oss)** · WeChat mini program “一点守护” · [中文](README.md)
 
 </div>
 
@@ -56,8 +56,8 @@ No router yet? The mini program has a full demo for both the parent and the kid 
 
 | | GitHub Pages | Faster in China |
 |---|---|---|
-| Homepage | [xautlx.github.io/doti-kids-router](https://xautlx.github.io/doti-kids-router/?lang=en) | [doti.top](https://doti.top/?lang=en&hmsr=github) |
-| Quick Start (flashing tips, installing without a command line, verifying packages) | [xautlx.github.io/doti-kids-router/quick-start.html](https://xautlx.github.io/doti-kids-router/quick-start.html?lang=en) | [doti.top/quick-start.html](https://doti.top/quick-start.html?lang=en&hmsr=github) |
+| Homepage | [xautlx.github.io/doti-kids-router](https://xautlx.github.io/doti-kids-router/?lang=en) | [doti.top](https://doti.top/?lang=en&hmsr=oss) |
+| Quick Start (flashing tips, installing without a command line, verifying packages) | [xautlx.github.io/doti-kids-router/quick-start.html](https://xautlx.github.io/doti-kids-router/quick-start.html?lang=en) | [doti.top/quick-start.html](https://doti.top/quick-start.html?lang=en&hmsr=oss) |
 
 Packages are in [Releases](../../releases) (also mirrored to the gitee repository of the same name); what changed in each version is in [CHANGELOG.md](CHANGELOG.md) (in Chinese).
 
