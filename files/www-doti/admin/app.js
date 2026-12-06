@@ -57,6 +57,7 @@
     authErr: '',
     timeSynced: false,
     setupRestore: null,
+    wifiPending: {},
     pollTimer: null,
     tickTimer: null
   };
@@ -244,6 +245,7 @@
   function stopLoops() {
     if (S.pollTimer) { clearInterval(S.pollTimer); S.pollTimer = null; }
     if (S.tickTimer) { clearInterval(S.tickTimer); S.tickTimer = null; }
+    S.wifiPending = {};
   }
 
   function liveRemain(n) {
@@ -325,7 +327,7 @@
         '<div class="alert alert-ok">手机直连家庭 WiFi 即可本地配置，不经过任何外部服务器。</div>' +
         '<div class="field"><label>设置本控制台登录密码（6 位以上，仅用于家长访问本页）</label><input id="su-pw1" type="password" class="input" placeholder="建议与路由器 root 密码区分开"></div>' +
         '<div class="field"><label>再次确认管理密码</label><input id="su-pw2" type="password" class="input" placeholder="再输入一次"></div>' +
-        '<div class="field"><label>选择要启用的孩子网络（孩子手机/平板连这里）</label>' + rows + '</div>' +
+        '<div class="field"><label>选择要启用的孩子网络（孩子手机/平板连这里，后续可随时在总览开启或关闭）</label>' + rows + '</div>' +
         (S.setupRestore ? '<div class="alert alert-ok">已载入本地备份文件（将在初始化后还原您的历史规则与配置） <button class="btn btn-sm" data-act="clear-su-restore">取消</button></div>' : '') +
         '<div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">' +
         '<button class="btn btn-primary btn-block" data-act="do-claim">完成配置并启用守护</button>' +
@@ -407,18 +409,28 @@
     var wifiByKey = {};
     wifis.forEach(function (w) { wifiByKey[w.key] = w; });
 
-    var activeHtml = '', inactive = [];
+    var activeHtml = '', nowMs = Date.now();
     nets.forEach(function (n) {
       var w = wifiByKey[n.key] || {};
-      var isOn = n.wifiOn !== false && w.on !== false;
-      if (!isOn && n.period === 'wifiOff') inactive.push({ n: n, w: w });
+      var liveOn = n.wifiOn !== false && w.on !== false;
+      var pend = S.wifiPending[n.key];
+      if (pend && (liveOn === pend.on || nowMs >= pend.until)) {
+        delete S.wifiPending[n.key];
+        pend = null;
+      }
+      var isOn = pend ? pend.on : liveOn;
+      var wifiChanging = !!(pend && liveOn !== pend.on);
 
       var pinfo = PERIOD_MAP[n.period] || [n.period || '状态未知', 'b-gray'];
-      var label = pinfo[0] + (n.periodName ? ' · ' + n.periodName : '');
+      if (wifiChanging) pinfo = pend.on ? ['正在开启 WiFi…', 'b-warn'] : ['正在关闭 WiFi…', 'b-gray'];
+      var label = pinfo[0] + (!wifiChanging && n.periodName ? ' · ' + n.periodName : '');
       var mainText = '', subText = '';
-      if (n.period === 'wifiOff') {
+      if (wifiChanging) {
+        mainText = pend.on ? '正在开启' : '正在关闭';
+        subText = '无线配置正在生效（约 5–10 秒）';
+      } else if (n.period === 'wifiOff') {
         mainText = 'WiFi 已关闭';
-        subText = '需要时在下方拨动开关开启该孩子热点';
+        subText = '需要时可拨动右上角开关开启该孩子热点';
       } else if (n.period === 'smartOpen' && n.surfMin === 1440) {
         mainText = '全天正常网速';
         subText = '未启用轮换限时 · 今天累计在用 ' + (n.usedMinToday || 0) + ' 分钟';
@@ -867,7 +879,6 @@
       var k = el.getAttribute('data-k');
       if (el.checked) keys.push(k);
     });
-    if (!keys.length && !S.setupRestore) { toast('请至少勾选启用一个孩子网络', true); return; }
     document.querySelectorAll('.su-name').forEach(function (el) { labels[el.getAttribute('data-k')] = el.value.trim(); });
     document.querySelectorAll('.su-tpl').forEach(function (el) { tpls[el.getAttribute('data-k')] = el.value; });
     document.querySelectorAll('.su-ssid').forEach(function (el) { ssids[el.getAttribute('data-k')] = el.value.trim(); });
@@ -881,11 +892,11 @@
 
     api('claim', { body: body }).then(function (r) {
       if (!r || !r.ok) { toast((r && r.msg) || '初始化失败', true); return; }
-      toast('初始化成功！孩子 WiFi 已生效');
+      toast(r.on && r.on.length ? '初始化成功！孩子 WiFi 已生效' : '初始化成功！可在总览随时开启孩子 WiFi');
       S.hello.claimed = true; S.hello.authSet = true; S.hello.loggedIn = true;
       S.setupRestore = null;
       enterLoggedIn();
-      if (r.on && r.ssids && r.wifiKeys) {
+      if (r.on && r.on.length && r.ssids && r.wifiKeys) {
         var lines = r.on.map(function (k) {
           return '<div class="meta-row"><span><b>' + esc(r.ssids[k] || k) + '</b></span><span class="mono">' + esc(r.wifiKeys[k] || '已配置') + '</span></div>';
         }).join('');
@@ -976,14 +987,18 @@
     }
     if (t.getAttribute('data-act') === 'wifi-toggle') {
       var k = t.getAttribute('data-k'), on = !!t.checked;
+      S.wifiPending[k] = { on: on, until: Date.now() + 15000 };
+      renderMainBody();
       api('wifi', { body: { op: 'toggle', key: k, on: on } }).then(function (r) {
         if (!r || !r.ok) {
-          t.checked = !on;
+          delete S.wifiPending[k];
+          renderMainBody();
           toast((r && r.msg) || '切换失败', true);
           return;
         }
-        toast(on ? '孩子 WiFi 开启中（约 5–10 秒生效）' : '孩子 WiFi 正在关闭');
-        setTimeout(function () { fetchSnapshot(true).then(renderMainBody); }, 1800);
+        toast(on ? '孩子 WiFi 开启中（约 5–10 秒生效）' : '孩子 WiFi 正在关闭（约 5–10 秒生效）');
+        setTimeout(function () { fetchSnapshot(true).then(renderMainBody); }, 3500);
+        setTimeout(function () { fetchSnapshot(true).then(renderMainBody); }, 8500);
       });
       return;
     }

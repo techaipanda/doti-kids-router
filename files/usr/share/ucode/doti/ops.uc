@@ -47,10 +47,6 @@ export function make(d) {
 		if (index(keys, key) < 0 || type(on) != 'bool') return 'BAD_REQUEST';
 		const b = W.bins(), o = W.load(b), ifs = W.ifacesOf(o, W.kidNet(key));
 		if (!length(ifs)) return 'NO_WIFI';
-		if (!on) {
-			const st = W.state(b, keys);
-			if (st && !length(filter(keys, k => k != key && st[k]))) return 'KEEP_ONE';
-		}
 		W.apply(b, W.cmdsDisabled(ifs, on));
 		return null;
 	}

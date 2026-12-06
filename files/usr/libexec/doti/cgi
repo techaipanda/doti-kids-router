@@ -35,12 +35,12 @@ const MSG = {
 	CLAIMED: '已完成过初始化，请先登录或重置后再操作', NOT_CLAIMED: '请先完成初始化向导',
 	RESET_DISABLED: '当前密码有效，如忘记密码请先在路由器命令行执行 doti reset-pw',
 	CONFLICT: '规则刚被其他页面修改，请刷新后再试', LATE: '所选时间段已过期',
-	STALE: '已被更新的临时安排覆盖', KEEP_ONE: '至少保留一个孩子 WiFi 处于开启状态',
+	STALE: '已被更新的临时安排覆盖',
 	NO_WIFI: '未找到对应的孩子 WiFi 接口', LIMIT: '操作过于频繁，请 1 分钟后再试',
 	INTERNAL: '路由器内部写入失败，请稍后重试', NOT_KID: '仅支持连接孩子 WiFi 后查看本页'
 };
 const HTTP = {
-	BAD_REQUEST: 400, NOT_KID: 403, KEEP_ONE: 400, PASSWORD: 400, WEB_PASSWORD: 400, SSID: 400, NO_WIFI: 400,
+	BAD_REQUEST: 400, NOT_KID: 403, PASSWORD: 400, WEB_PASSWORD: 400, SSID: 400, NO_WIFI: 400,
 	UNAUTHORIZED: 401, BAD_PASSWORD: 401, FORBIDDEN_ORIGIN: 403, RESET_DISABLED: 403, NOT_CLAIMED: 409,
 	LIMIT: 429, INTERNAL: 500
 };
@@ -203,9 +203,9 @@ H.claim = (c) => {
 	if (!validWebPw(b.password)) return fail('WEB_PASSWORD');
 	const t = syncTimeIfUnsynced(b.clientTime);
 	const rs = type(b.restore) == 'object' ? b.restore : null;
-	const want = rs ? rs.on : b.keys;
+	if (!rs && type(b.keys) != 'array') return fail('BAD_REQUEST');
+	const want = rs ? (type(rs.on) == 'array' ? rs.on : keys) : b.keys;
 	const on = filter(type(want) == 'array' ? want : [], k => index(keys, k) >= 0);
-	if (!length(on)) return fail('BAD_REQUEST');
 
 	const kidPw = type(rs?.wifi) == 'object' ? rs.wifi : (type(b.kidPass) == 'object' ? b.kidPass : {});
 	const kidSsids = type(rs?.ssids) == 'object' ? rs.ssids : (type(b.ssids) == 'object' ? b.ssids : {});
@@ -372,7 +372,7 @@ function snapNow(c) {
 function haveOf() { const q = query('have'); if (!q) return null; try { return json(replace(q, /%([0-9A-Fa-f][0-9A-Fa-f])/g, (m, h) => chr(hex(h)))); } catch (e) { return null; } }
 H.snapshot = (c) => ok({ snapshot: snapshotDiff(snapNow(c), haveOf()), block: statusNow(c).block, nets: readJson(etc('nets.json'), []), me: listIndex(parentsList(), c.who) + 1 });
 
-const CMD_ERR = { superseded: 'STALE', keep_one: 'KEEP_ONE', password: 'PASSWORD', ssid: 'SSID', no_wifi: 'NO_WIFI', internal: 'INTERNAL' };
+const CMD_ERR = { superseded: 'STALE', password: 'PASSWORD', ssid: 'SSID', no_wifi: 'NO_WIFI', internal: 'INTERNAL' };
 const CMD_WHO = { settings: 'r', wifiToggle: 'w' };
 H.cmd = (c) => {
 	const b = c.body ?? {};
@@ -511,7 +511,7 @@ H.restore = (c) => {
 	if (r[1]) return fail('INTERNAL');
 	if (r[0][1]) return fail(r[0][1]);
 	const cmds = [];
-	if (length(on)) for (let k in keys) {
+	for (let k in keys) {
 		const ifs = ifacesOf(o, kidNet(k));
 		for (let x in cmdsDisabled(ifs, index(on, k) >= 0)) push(cmds, x);
 		if (kidSsids[k] != null && trim(kidSsids[k]) != '') for (let x in cmdsSsid(ifs, kidSsids[k])) push(cmds, x);
