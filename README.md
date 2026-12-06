@@ -26,21 +26,21 @@
 
 ```sh
 python3 build.py
-# 输出：dist/doti-kids-router_3.0.3-1_all.ipk
+# 输出：dist/doti-kids-router_3.0.4-1_all.ipk
 ```
 
 ### 2. 安装到路由器
 
-将 `dist/doti-kids-router_3.0.3-1_all.ipk` 上传到路由器 `/tmp/` 目录后 SSH 执行：
+将 `dist/doti-kids-router_3.0.4-1_all.ipk` 上传到路由器 `/tmp/` 目录后 SSH 执行：
 
 ```sh
-opkg install /tmp/doti-kids-router_3.0.3-1_all.ipk
+opkg install /tmp/doti-kids-router_3.0.4-1_all.ipk
 ```
 
 或使用安装脚本：
 
 ```sh
-sh install.sh /tmp/doti-kids-router_3.0.3-1_all.ipk
+sh install.sh /tmp/doti-kids-router_3.0.4-1_all.ipk
 ```
 
 ### 3. 手机访问本地控制台完成配置（替代原微信扫码）

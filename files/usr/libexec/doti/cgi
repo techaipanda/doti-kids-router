@@ -84,6 +84,14 @@ function kidOf(a, remote) {
 	for (let k in (a.kids ?? [])) if (inNet(remote, k.ip, k.prefix ?? 24)) return k.key;
 	return null;
 }
+function kidByHost(a, host) {
+	for (let k in (a.kids ?? [])) if (k.ip && lc(k.ip) == lc(host)) return k.key;
+	return null;
+}
+function validKidKey(a, key) {
+	for (let k in (a.kids ?? [])) if (k.key == key) return k.key;
+	return null;
+}
 function allowedHosts(a, src) {
 	const hs = [];
 	if (a.lan?.ip) push(hs, lc(a.lan.ip));
@@ -335,13 +343,14 @@ H.look = (c) => {
 	for (let n in (statusNow(c).networks ?? [])) if (n.key == c.kid) net = n;
 	const view = ns.kidView == 'simple' ? 'simple' : 'detail';
 	const base = { code: c.id.code, router: set.routerName, key: ns.key, name: ns.name, view };
-	if (!net?.period) return ok({ ...base, net: null });
-	if (view == 'simple') return ok({ ...base, net: { key: net.key, open: !!OPEN[net.period], wifiOn: net.wifiOn } });
+	const prev = c.preview ? { preview: true } : {};
+	if (!net?.period) return ok({ ...base, ...prev, net: null });
+	if (view == 'simple') return ok({ ...base, ...prev, net: { key: net.key, open: !!OPEN[net.period], wifiOn: net.wifiOn } });
 	const n = {};
 	for (let k in ['key', 'name', 'wifiOn', 'period', 'periodName', 'since', 'next', 'remainSec', 'surfMin', 'limitMin', 'dailyMaxMin', 'usedMinToday', 'onlineMinToday', 'limitKbps'])
 		if (net[k] != null) n[k] = net[k];
 	if (net.plan) n.plan = { action: net.plan.action, minutes: net.plan.minutes, until: net.plan.until };
-	return ok({ ...base, net: { ...n, open: !!OPEN[net.period] },
+	return ok({ ...base, ...prev, net: { ...n, open: !!OPEN[net.period] },
 		rules: { surfMin: ns.surfMin, limitMin: ns.limitMin, dailyMaxMin: ns.dailyMaxMin, windows: map(ns.windows ?? [], w => ({ kind: w.kind, name: w.name, days: w.days, start: w.start, end: w.end })) } });
 };
 
@@ -575,7 +584,12 @@ function handle() {
 		if (b[1]) return fail(b[1]);
 		body = b[0];
 	}
-	const c = { now: t, method, src, kid: src == 'kid' ? kidOf(a, remote) : null, body, id: identity(),
+	let kid = src == 'kid' ? kidOf(a, remote) : null, preview = false;
+	if (isPub && src == 'parent' && ep == 'look') {
+		kid = validKidKey(a, query('net')) || kidByHost(a, hp[0]);
+		preview = !!kid;
+	}
+	const c = { now: t, method, src, kid, preview, body, id: identity(),
 		version: getenv('DOTI_VERSION') || trim(fs.readfile('/usr/share/doti/version') ?? '') };
 
 	if (isPub) {

@@ -47,20 +47,24 @@
       wifiOff: 'WiFi 已关闭'
     };
     function load() {
-      fetch('/doti/look').then(function (r) { return r.json(); }).then(function (d) {
+      var qm = (window.location.search || '').match(/[?&]net=([^&#]+)/);
+      fetch('/doti/look' + (qm ? '?net=' + qm[1] : '')).then(function (r) { return r.json(); }).then(function (d) {
         var el = document.getElementById('app');
         if (!d || !d.ok) {
           el.innerHTML = '<div class="card hero"><div class="pill lim">非孩子网络</div><div class="muted" style="margin-top:12px">' +
             esc((d && d.msg) || '请连接孩子专属 WiFi 后查看') + '</div></div>';
           return;
         }
+        var previewBanner = d.preview
+          ? '<div class="muted" style="text-align:center;font-size:12px">家长预览视角 · 孩子连接对应 WiFi 后访问本地址所见内容</div>'
+          : '';
         var n = d.net;
         if (!n) {
-          el.innerHTML = '<div class="card hero"><div style="font-weight:700">' + esc(d.name) + '</div><div class="muted" style="margin-top:8px">守护服务准备中，请稍后再刷新</div></div>';
+          el.innerHTML = previewBanner + '<div class="card hero"><div style="font-weight:700">' + esc(d.name) + '</div><div class="muted" style="margin-top:8px">守护服务准备中，请稍后再刷新</div></div>';
           return;
         }
         if (d.view === 'simple') {
-          el.innerHTML = '<div class="card hero">' +
+          el.innerHTML = previewBanner + '<div class="card hero">' +
             '<div class="muted" style="margin-bottom:10px">' + esc(d.name) + '</div>' +
             '<span class="pill ' + (n.open ? 'ok' : 'lim') + '">' + (n.open ? '当前正常上网' : '当前限速休息') + '</span>' +
           '</div><button onclick="load()">刷新状态</button>';
@@ -76,7 +80,7 @@
           var ds = (w.days || []).map(function (x) { return '周' + (DAY[x] || x); }).join(' ');
           return '<div class="row"><span>' + esc(w.name || (w.kind === 'limit' ? '休息' : '开放')) + '（' + esc(ds) + '）</span><span>' + esc(w.start + ' - ' + w.end) + '</span></div>';
         }).join('');
-        el.innerHTML =
+        el.innerHTML = previewBanner +
           '<div class="card hero">' +
             '<div class="muted" style="margin-bottom:10px">' + esc(d.router + ' · ' + d.name) + '</div>' +
             '<span class="pill ' + (n.open ? 'ok' : 'lim') + '">' + esc(label) + '</span>' +

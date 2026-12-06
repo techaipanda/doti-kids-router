@@ -120,6 +120,12 @@
     for (var i = 0; i < S.nets.length; i++) if (S.nets[i].key === key) return S.nets[i].ip;
     return '';
   }
+  function kidStatusLink(ip, text, cls) {
+    if (!ip) return '';
+    var u = 'http://' + ip + ':8899/';
+    return '<a class="ext-link' + (cls ? ' ' + cls : '') + '" href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' +
+      esc(text || ('http://' + ip + ':8899')) + ' <span aria-hidden="true">↗</span></a>';
+  }
 
   function api(ep, opts) {
     opts = opts || {};
@@ -469,7 +475,7 @@
         '<div style="display:flex;gap:8px;margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);flex-wrap:wrap">' +
           '<button class="btn btn-sm" data-act="open-wifi-modal" data-k="' + esc(n.key) + '">WiFi 密码与改名</button>' +
           '<button class="btn btn-sm" data-act="goto-rules" data-k="' + esc(n.key) + '">修改规则</button>' +
-          (kidIp(n.key) ? '<span class="small muted" style="align-self:center;margin-left:auto">孩子状态页：<span class="mono">http://' + esc(kidIp(n.key)) + ':8899</span></span>' : '') +
+          (kidIp(n.key) ? '<span class="small muted" style="align-self:center;margin-left:auto">孩子状态页：' + kidStatusLink(kidIp(n.key), null, 'mono') + '</span>' : '') +
         '</div>' +
       '</div>';
     });
@@ -591,7 +597,9 @@
       '</select></div>' +
       '<div class="meta-row"><div><div>家里内网流量也计入时间与限速</div><div class="small muted">默认关闭（打印机/NAS 不受限）；家里有旁路由或代理时可打开</div></div>' +
         '<label class="switch"><input type="checkbox" id="r-lanlimit"' + (d.lanFree === false ? ' checked' : '') + '><span class="slider"></span></label></div>' +
-      '<div class="field" style="margin-top:10px;margin-bottom:0"><label>孩子访问 :8899 状态页显示的内容</label><select id="r-kidview" class="select">' +
+      '<div class="field" style="margin-top:10px;margin-bottom:0"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><label style="margin:0">孩子访问 :8899 状态页显示的内容</label>' +
+        kidStatusLink(kidIp(d.key), '在新标签页预览', 'small') +
+      '</div><select id="r-kidview" class="select">' +
         '<option value="detail"' + (d.kidView !== 'simple' ? ' selected' : '') + '>详细信息（剩余分钟 + 今日已用 + 规则作息）</option>' +
         '<option value="simple"' + (d.kidView === 'simple' ? ' selected' : '') + '>极简模式（仅显示当前是否开放）</option>' +
       '</select></div>' +
@@ -766,7 +774,7 @@
       '</div></div>' +
       '<div class="meta-row"><span>设备编号</span><span class="mono">' + esc(r.code || '') + '</span></div>' +
       '<div class="meta-row"><span>本地控制台版本</span><span class="mono">v' + esc(r.version || '') + '</span></div>' +
-      '<div class="meta-row"><span>孩子查看状态页地址</span><span class="small mono">' + (S.nets || []).map(function (n) { return n.key + ': http://' + n.ip + ':8899'; }).join(' / ') + '</span></div>' +
+      '<div class="meta-row" style="align-items:flex-start"><span style="flex-shrink:0">孩子查看状态页地址</span><span class="small" style="display:flex;flex-wrap:wrap;gap:6px 12px;justify-content:flex-end">' + (S.nets || []).map(function (n) { return kidStatusLink(n.ip, n.key + ': http://' + n.ip + ':8899', 'mono'); }).join('') + '</span></div>' +
     '</div>' +
     '<div class="card">' +
       '<div class="card-h"><div class="card-title">修改登录密码</div></div>' +
