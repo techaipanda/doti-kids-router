@@ -1,4 +1,4 @@
-// 家长操作，局域网接口和远程命令共用
+// 家长操作逻辑（本地接口共用）
 'use strict';
 
 export const ACTIONS = ['open', 'openAll', 'limitAll', 'auto'];
@@ -10,7 +10,6 @@ export function make(d) {
 	function netKeys() { return map(readJson(etc('nets.json'), []), n => n.key); }
 	function settingsNow(code) { return readJson(etc('settings.json'), null) ?? S.defaults(netKeys(), code); }
 
-	// at：远程命令的发出时间（云端时间）。开放 N 分钟从发出时算，送晚了只给剩下的，过了就 LATE（作废）
 	function today(b, byIdx, now, at) {
 		const act = b?.action;
 		if (index(netKeys(), b?.key) < 0 || index(ACTIONS, act) < 0) return [null, 'BAD_REQUEST'];
@@ -28,7 +27,7 @@ export function make(d) {
 				t.plans[b.key] = { seq: t.seq, date, action: act, at: at ?? now, by: byIdx,
 					...(act == 'open' ? { minutes: b.minutes, until } : {}) };
 			}
-			return writeJson(etc('today.json'), t) ? true : 'INTERNAL';   // 写不进（闪存满、只读）：不能回成功
+			return writeJson(etc('today.json'), t) ? true : 'INTERNAL';
 		}, now);
 		if (r[1]) return [null, 'INTERNAL'];
 		return r[0] === true ? [true, null] : [null, r[0]];
@@ -49,7 +48,6 @@ export function make(d) {
 		const b = W.bins(), o = W.load(b), ifs = W.ifacesOf(o, W.kidNet(key));
 		if (!length(ifs)) return 'NO_WIFI';
 		if (!on) {
-			// 读不到实际状态（ubus 不可用）时不拦
 			const st = W.state(b, keys);
 			if (st && !length(filter(keys, k => k != key && st[k]))) return 'KEEP_ONE';
 		}
@@ -57,60 +55,33 @@ export function make(d) {
 		return null;
 	}
 
-	// 各 WiFi 现在的密码：孩子网络按 key，家长 WiFi 是 admin（家长手机的恢复备份用，只走局域网）
+	// 各孩子 WiFi 现在的密码（仅用于本地导出备份 / 家长已认证查看）
 	function wifiKeys(code) {
 		const o = W.load(W.bins()), out = {};
 		for (let k in netKeys()) { const f = W.ifacesOf(o, W.kidNet(k))[0]; if (f?.key) out[k] = f.key; }
-		const p = filter(W.parentIfaces(o, code), x => x.ours && x.key)[0];
-		if (p) out.admin = p.key;
 		return out;
 	}
 
-	// 各 WiFi 密码最后改动的时间 { k1: t, admin: t }：本机按密码摘要比对（摘要只存路由器上），变了就记下当时时间；
-	// 第一次记（没有记录文件）一律记 0（不知道什么时候改的）。上报云端的只有时间，家长手机据此判断自己记的密码是不是旧的
-	function pwStamp(code, now) {
-		const cur = wifiKeys(code);
-		const r = withLock(() => {
-			const old = readJson(etc('pwat.json'), null), first = old == null, rec = old ?? {}, out = {};
-			let dirty = first;
-			for (let k in keys(cur)) {
-				const h = substr(d.sha(cur[k]), 0, 16);
-				if (rec[k]?.h != h) { rec[k] = { h, at: first ? 0 : now }; dirty = true; }
-				out[k] = rec[k].at;
-			}
-			for (let k in keys(rec)) if (cur[k] == null) { delete rec[k]; dirty = true; }
-			if (dirty) writeJson(etc('pwat.json'), rec);
-			return out;
-		}, now);
-		return r[0] ?? {};
-	}
-	function pwAtOf() {
-		const rec = readJson(etc('pwat.json'), null) ?? {}, out = {};
-		for (let k in keys(rec)) out[k] = rec[k]?.at ?? 0;
-		return out;
-	}
-
-	// 设 WiFi 密码（局域网和远程共用）：key 是孩子网络或 'admin'（家长 WiFi，root 密码跟着换）；返回 [WiFi 名, 错误]
+	// 设孩子 WiFi 密码：返回 [WiFi 名, 错误]
 	function setPassword(key, pw, code) {
-		if (!W.validPassword(pw)) return [null, 'PASSWORD'];
-		const b = W.bins(), o = W.load(b);
-		if (key == 'admin') {
-			const ifs = W.parentTargets(o, code);
-			if (!length(ifs)) return [null, 'NO_WIFI'];
-			W.apply(b, W.cmdsParent(ifs, pw, code));
-			if (d.root) d.root(pw);
-			if (d.sha) pwStamp(code, d.now ? d.now() : time());
-			return [W.adminSsid(code), null];
-		}
 		if (index(netKeys(), key) < 0) return [null, 'BAD_REQUEST'];
-		const ifs = W.ifacesOf(o, W.kidNet(key));
+		if (!W.validPassword(pw)) return [null, 'PASSWORD'];
+		const b = W.bins(), o = W.load(b), ifs = W.ifacesOf(o, W.kidNet(key));
 		if (!length(ifs)) return [null, 'NO_WIFI'];
 		W.apply(b, W.cmdsKey(ifs, pw));
-		if (d.sha) pwStamp(code, d.now ? d.now() : time());
 		return [ifs[0].ssid, null];
 	}
 
-	// 改家长名单（加锁；版本变了才写、通知常驻程序重读，d.afterParents 有就再调一下）。fn(L) 改名单，可以回错误码
+	// 设孩子 WiFi 名称（SSID）：返回 [新 SSID, 错误]
+	function setSsid(key, ssid) {
+		if (index(netKeys(), key) < 0) return [null, 'BAD_REQUEST'];
+		if (!W.validSsid(ssid)) return [null, 'SSID'];
+		const s = trim(ssid), b = W.bins(), o = W.load(b), ifs = W.ifacesOf(o, W.kidNet(key));
+		if (!length(ifs)) return [null, 'NO_WIFI'];
+		W.apply(b, W.cmdsSsid(ifs, s));
+		return [s, null];
+	}
+
 	function editParents(fn, now) {
 		const r = withLock(() => {
 			const L = readJson(etc('parents.json'), null) ?? d.parents.empty(), before = L.ver;
@@ -123,9 +94,6 @@ export function make(d) {
 		return [r[0][0], r[0][1]];
 	}
 
-	// 一条家长命令：远程命令和局域网 POST /doti/cmd 都走这里，回 [state, result]。state：done / rejected / expired，
-	// rejected 的 result.reason 是小写的错误码（superseded 是被别处更新的临时安排顶替）。
-	// x = { code 路由器编号, by 发起人 openid, at 远程命令的发出时间（云端时间，局域网为 null）, base 改设置的版本（远程命令放在外面）, now }
 	const rejected = reason => ['rejected', { reason }];
 	const CMDS = {
 		today: (a, x) => {
@@ -139,11 +107,9 @@ export function make(d) {
 			if (m.err) return rejected(m.err == 'INTERNAL' ? 'internal' : 'bad');
 			return ['done', length(m.conflicts) ? { conflicts: m.conflicts } : {}];
 		},
-		// 下了开 / 关就回报；热点真的开好要十几秒，实际状态随下一次状态（快照）报上去
 		wifiToggle: (a) => { const e = wifiToggle(a.key, a.on); return e ? rejected(lc(e)) : ['done', {}]; },
-		// 设 WiFi 密码（孩子网络 k1–k3 或家长 WiFi admin）：回报里不带密码
 		wifiPw: (a, x) => { const r = setPassword(a.key, a.password, x.code); return r[1] ? rejected(lc(r[1])) : ['done', { ssid: r[0] }]; },
-		// 改称呼头像：不带 idx 是改自己的称呼头像；带 idx（名单里第几位，从 1 起）是给别的家人改称呼，头像只能本人换
+		wifiSsid: (a) => { const r = setSsid(a.key, a.ssid); return r[1] ? rejected(lc(r[1])) : ['done', { ssid: r[0] }]; },
 		profile: (a, x) => {
 			const av = a.avatar, other = a.idx != null;
 			if (other && (type(a.idx) != 'int' || a.idx < 1 || a.nick == null || av != null)) return rejected('bad');
@@ -161,5 +127,5 @@ export function make(d) {
 		return f ? f(type(a) == 'object' ? a : {}, x) : rejected('bad');
 	}
 
-	return { netKeys, settingsNow, today, saveSettings, wifiToggle, setPassword, wifiKeys, pwStamp, pwAtOf, editParents, cmd };
+	return { netKeys, settingsNow, today, saveSettings, wifiToggle, setPassword, setSsid, wifiKeys, editParents, cmd };
 };

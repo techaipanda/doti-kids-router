@@ -6,12 +6,12 @@ export const LIMIT = [15, 30, 45, 60, 75, 90, 120, 240, 1440];
 export const DAILY = [0, 30, 60, 90, 120, 180, 240, 480, 720, 960];
 export const CATEGORIES = ['game', 'short-video-live', 'movie-tv-vod'];   // 游戏、短视频和直播、影视点播
 const RENAMED = { shortvideo: 'short-video-live', film: 'movie-tv-vod' };   // 旧版本存的分类代号 → 现在的
-// 孩子网络（最多三个，k1 → doti1 → DOTI-<编号>-01 → 屏蔽 DNS 5390；init.d、80-doti 里也按这三个写，order_check 核对）
+// 孩子网络（最多三个，k1 → doti1 → Kids-<编号>-01 → 屏蔽 DNS 5390；init.d、80-doti 里也按这三个写）
 export const NET_KEYS = ['k1', 'k2', 'k3'];
 // 称呼、网络名、时段名最长几个字
 export const NAME_MAX = 10;
 export const DEFAULT_NAMES = { k1: '大宝的网络', k2: '二宝的网络', k3: '三娃的网络' };
-export function defaultRouterName(code) { return '一点守护路由器 ' + (code || ''); };
+export function defaultRouterName(code) { return '家庭守护路由器 ' + (code || ''); };
 const MAX_WIN = 8, MAX_CUSTOM = 200;
 
 function sleepWins(a, b) {
@@ -33,7 +33,7 @@ export const TEMPLATES = {
 export const LIMIT_KBPS = [0, 100, 500], LIMIT_KBPS_DEFAULT = 100;
 // 家里局域网不计时、不限速（lanFree）：默认是——打印机、NAS 照常用；孩子借家里开着代理的设备绕过管控时，家长关掉它（界面上叫「家里局域网也计时、限速」）
 export const LAN_FREE_DEFAULT = true;
-// 孩子网络状态显示：连着这个孩子 WiFi、又不是家长的手机打开小程序时看到什么。detail 详细（状态、还能用多久、今天用了多少、规则），simple 极简（只有开放还是限速）
+// 孩子网络状态显示：连着这个孩子 WiFi 的手机打开本地状态页时看到什么。detail 详细（状态、还能用多久、今天用了多少、规则），simple 极简（只有开放还是限速）
 export const KID_VIEWS = ['detail', 'simple'], KID_VIEW_DEFAULT = 'detail';
 // 放行加密 DNS（allowDoh）：默认放行——代理软件、浏览器安全 DNS 照常能用；孩子自己改 DNS 绕过屏蔽名单时，家长关掉它（界面上叫「拦截加密 DNS」）
 export const ALLOW_DOH_DEFAULT = true;
@@ -166,7 +166,7 @@ function pruneOff(next, changedVer) {
 	}
 }
 
-// 旧路由器的名字还是默认的「一点守护路由器 <编号>」：编号换了，不带过来
+// 旧路由器的名字还是默认的「家庭守护路由器 <编号>」：编号换了，不带过来
 function isDefaultName(n) {
 	const p = defaultRouterName('');
 	return index(n, p) == 0 && match(substr(n, length(p)), /^[0-9A-Za-z]*$/) != null;

@@ -15,34 +15,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 测试在发布前已经跑过（测试不随仓库公开），这里只打包、发布；云端地址在仓库的 cloud.url 里
-      # ipk 和 apk（OpenWrt 25.x）一起打；apk 包要 apk-tools 3 的 apk mkpkg，在 Alpine 容器里打
       - name: Package
         run: |
           docker run --rm -e DOTI_RELEASED_AT="$(git log -1 --format=%ct)" -v "$PWD":/w -w /w alpine:3.24 sh -c "apk add -q python3 && python3 build.py --apk && chown -R $(id -u):$(id -g) dist"
           ls -l dist
 
-      # 打标签时：标签必须和程序里的版本一致，再发布到 Releases
       - name: Check tag matches version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           v=$(sed -nE "s/^const VERSION = '([^']+)';.*/\1/p" files/usr/sbin/doti)
           [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "标签 ${GITHUB_REF_NAME} 和程序版本 $v 不一致"; exit 1; }
 
-      # Release 附件：ipk 和 apk 包、升级程序副本（在线升级时路由器按 tag 下载）、固定名 doti-kids-router_all.ipk / .apk（首次安装的「最新版」地址）、
-      # SHA256SUMS（和在线升级签名里的 sha256 一致；安装脚本 install.sh 也按它校验）
       - name: Release files
         run: |
-          uv=$(sed -nE "s/^const VERSION = '([^']+)';.*/\1/p" updater/files/usr/share/doti-updater/doti-update.uc)
           v=$(sed -nE "s/^const VERSION = '([^']+)';.*/\1/p" files/usr/sbin/doti)
-          cp updater/files/usr/share/doti-updater/doti-update.uc "dist/doti-kids-router-updater_$uv.uc"
           cp "dist/doti-kids-router_$v-1_all.ipk" dist/doti-kids-router_all.ipk
           cp "dist/doti-kids-router-$v-r1.apk" dist/doti-kids-router_all.apk
           (cd dist && sha256sum doti-kids-router* > SHA256SUMS && cat SHA256SUMS)
-          # 这个版本的更新内容（CHANGELOG.md 里「## [版本]」到下一个「## 」之间，新功能 / 改进 / 问题修复）放进 Release 说明；没写就不放
           awk -v h="## [$v]" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md > changes.md
-          [ -s changes.md ] && { echo "### 本次更新"; sed 's/^### /#### /' changes.md; echo; echo "完整更新日志：[CHANGELOG.md](https://github.com/xautlx/doti-kids-router/blob/main/CHANGELOG.md)"; } > changes2.md || : > changes2.md
-          sed -e "s/{VER}/$v/g" -e "s/{UVER}/$uv/g" .github/release-notes.md | awk '/^\{CHANGES\}$/ { while ((getline l < "changes2.md") > 0) print l; next } { print }' > release-notes.md
+          [ -s changes.md ] && { echo "### 本次更新"; sed 's/^### /#### /' changes.md; } > changes2.md || : > changes2.md
+          sed -e "s/{VER}/$v/g" .github/release-notes.md | awk '/^\{CHANGES\}$/ { while ((getline l < "changes2.md") > 0) print l; next } { print }' > release-notes.md
           cat release-notes.md
 
       - uses: actions/upload-artifact@v4

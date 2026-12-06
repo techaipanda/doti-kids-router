@@ -1,6 +1,6 @@
 {
 	"admin/services/doti": {
-		"title": "一点守护",
+		"title": "家庭上网守护",
 		"order": 60,
 		"action": {
 			"type": "view",

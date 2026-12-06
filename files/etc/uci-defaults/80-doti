@@ -1,10 +1,10 @@
 #!/bin/sh
-# 一点守护安装初始化
+# 家庭上网守护（本地版）安装初始化（不修改现有主 LAN 及已配置好的加密家长 WiFi）
 ETC=/etc/doti
 mkdir -p "$ETC"
 log() { logger -t doti "$*"; echo "[doti] $*"; }
 
-# 1 时区
+# 1 时区（已是东八区则不动）
 if [ "$(uci -q get system.@system[0].zonename)" = "UTC" ] || [ -z "$(uci -q get system.@system[0].zonename)" ]; then
 	uci set system.@system[0].zonename='Asia/Shanghai'
 	uci set system.@system[0].timezone='CST-8'
@@ -13,45 +13,23 @@ if [ "$(uci -q get system.@system[0].zonename)" = "UTC" ] || [ -z "$(uci -q get 
 fi
 [ "$(cat /tmp/TZ 2>/dev/null)" = "$(uci -q get system.@system[0].timezone)" ] || /etc/init.d/system reload
 
-# 2 身份和编号
+# 2 生成本机唯一身份与编号
 CODE=$(/usr/sbin/doti init)
 [ -n "$CODE" ] || { log "生成身份失败"; exit 1; }
 
-# 802.11k
+# 3 802.11k 漫游检测 & 辅助函数
 HAPD=$(readlink -f /usr/sbin/hostapd 2>/dev/null)
 has() { grep -qs "$1" /lib/netifd/hostapd.sh && [ -n "$HAPD" ] && grep -qs "$1" "$HAPD"; }
 roam() { has rrm_neighbor_report && uci set wireless.$1.ieee80211k=1; }
 randpw() { tr -dc 0-9 < /dev/urandom 2>/dev/null | head -c 8; }
 radios() { uci show wireless | sed -nE "s/^wireless\.([^.=]+)=wifi-device$/\1/p"; }
-# 6GHz 只许 WPA3（SAE），家长 WiFi 不加密、孩子 WiFi 用 WPA2，放上去 hostapd 起不来，这类射频不建热点
 is6g() { [ "$(uci -q get wireless.$1.band)" = 6g ]; }
 
-# 3 国家码
-CC=""; RADIO_ON=0
-for radio in $(radios); do
-	[ "$(uci -q get wireless.$radio.disabled)" = "1" ] && continue
-	RADIO_ON=1
-	[ -n "$CC" ] || CC=$(uci -q get wireless.$radio.country)
-done
-[ $RADIO_ON = 1 ] || CC=CN
+# 4 确定不与上级网络冲突的孩子网段前缀 10.<F>.1-3.1
 EXIST=$(uci -q get network.doti1.ipaddr)
 case "$EXIST" in 10.*.1.1) F=$(echo "$EXIST" | cut -d. -f2) ;; *) F=$(/usr/sbin/doti-subnet pick) ;; esac
-if [ -f "$ETC/preinstall" ] && [ "$(uci -q get network.lan.ipaddr)" != "10.$F.0.1" ]; then
-	uci set network.lan.ipaddr=10.$F.0.1
-	uci set network.lan.netmask=255.255.255.0
-	log "预装模式：主 LAN 设为 10.$F.0.1"
-fi
 
-# 4 主 LAN 上正在广播的热点
-noenc() { case "$(uci -q get wireless.$1.encryption)" in none|"") true ;; *) false ;; esac; }
-OPEN=""
-for d in $(uci show wireless | sed -nE "s/^wireless\.([^.=]+)\.network='?lan'?$/\1/p"); do
-	[ "$(uci -q get wireless.$d.mode)" = "ap" ] && [ "$(uci -q get wireless.$d.disabled)" != "1" ] || continue
-	[ "$(uci -q get wireless.$(uci -q get wireless.$d.device).disabled)" = "1" ] && continue
-	noenc $d && OPEN="$OPEN $d"
-done
-
-# 5、6 孩子网络、防火墙、热点
+# 5 建立孩子网络、独立防火墙与孩子 WiFi（默认禁用，由家长在本地控制台按需开启）
 NJSON="["
 for i in 1 2 3; do
 	n=doti$i; br=br-doti$i
@@ -83,12 +61,13 @@ for i in 1 2 3; do
 	uci set firewall.${n}_fwd=forwarding
 	uci set firewall.${n}_fwd.src=$n
 	uci set firewall.${n}_fwd.dest=wan
-	rule() { uci set firewall.${n}_$1=rule; uci set firewall.${n}_$1.name="DOTI-$n-$1"; uci set firewall.${n}_$1.src=$n; uci set firewall.${n}_$1.proto="$2"; uci set firewall.${n}_$1.dest_port=$3; uci set firewall.${n}_$1.target=ACCEPT; }
+	rule() { uci set firewall.${n}_$1=rule; uci set firewall.${n}_$1.name="GUARD-$n-$1"; uci set firewall.${n}_$1.src=$n; uci set firewall.${n}_$1.proto="$2"; uci set firewall.${n}_$1.dest_port=$3; uci set firewall.${n}_$1.target=ACCEPT; }
 	rule dhcp udp 67-68
 	rule dns 'tcp udp' 53
 	rule hello 'tcp udp' 8899
-	rule admin 'tcp udp' 8900
 	rule dnsbl 'tcp udp' 5390-5392
+	# 孩子网段严禁访问家长控制台 8900 端口
+	uci -q delete firewall.${n}_admin
 	PASS=$(randpw)
 	for radio in $(radios); do
 		s=${n}_$radio
@@ -97,56 +76,27 @@ for i in 1 2 3; do
 		uci set wireless.$s=wifi-iface
 		uci set wireless.$s.device=$radio
 		uci set wireless.$s.mode=ap
-		uci set wireless.$s.ssid="DOTI-$CODE-0$i"
+		uci set wireless.$s.ssid="Kids-$CODE-0$i"
 		uci set wireless.$s.encryption=psk2
 		uci set wireless.$s.key="$PASS"
 		uci set wireless.$s.network=$n
 		uci set wireless.$s.disabled=1
 		roam $s
-		if [ "$(uci -q get wireless.$radio.disabled)" = "1" ]; then
-			uci -q delete wireless.$radio.disabled
-			if [ -n "$CC" ] && ! uci -q get wireless.$radio.country >/dev/null; then
-				uci set wireless.$radio.country=$CC
-				# 较老的系统（如 22.03）里 CN 的 36–64 信道要先做雷达检测，误报雷达时 5GHz 热点整个起不来；刚打开的射频改用 149
-				if [ "$CC" = CN ] && [ "$(uci -q get wireless.$radio.band)" = 5g ]; then
-					case "$(uci -q get wireless.$radio.channel)" in 36|40|44|48|52|56|60|64) uci set wireless.$radio.channel=149 ;; esac
-				fi
-			fi
-			for d in $(uci show wireless | sed -nE "s/^wireless\.([^.=]+)\.device='$radio'$/\1/p"); do
-				[ "$d" != "$s" ] && noenc $d && uci set wireless.$d.disabled=1
-			done
-		fi
-		log "建 WiFi DOTI-$CODE-0$i（$radio）"
+		log "建孩子 WiFi Kids-$CODE-0$i（$radio）"
 	done
 	NJSON="$NJSON{\"key\":\"k$i\",\"net\":\"$n\",\"dev\":\"$br\",\"ip\":\"$ip\"}"
 	[ $i -lt 3 ] && NJSON="$NJSON,"
 done
 printf '%s]\n' "$NJSON" > "$ETC/nets.json"
 
-# 7 家长 WiFi
-if [ ! -f "$ETC/admin-wifi" ]; then
-	ASSID="DOTI-$CODE-ADMIN"   # 一开始就用带编号的名字、不加密，首次设置只加密码不改名
-	for d in $OPEN; do uci set wireless.$d.ssid="$ASSID"; log "家长 WiFi $ASSID（原 WiFi 没密码，改名）"; done
-	for radio in $(radios); do
-		[ "$(uci -q get wireless.$radio.disabled)" = "1" ] && continue
-		is6g $radio && continue
-		HAS=""
-		for d in $OPEN; do [ "$(uci -q get wireless.$d.device)" = "$radio" ] && HAS=1; done
-		[ -n "$HAS" ] && continue
-		s=doti0_$radio
-		uci set wireless.$s=wifi-iface
-		uci set wireless.$s.device=$radio
-		uci set wireless.$s.mode=ap
-		uci set wireless.$s.network=lan
-		uci set wireless.$s.ssid="$ASSID"
-		uci set wireless.$s.encryption=none
-		uci -q delete wireless.$s.disabled   # 卸载前 30 分钟到点关掉留下的 disabled=1：清掉配置重装时不清，家长 WiFi 就一直不出来
-		log "建家长 WiFi $ASSID（$radio）"
-	done
-	touch "$ETC/admin-wifi"
-fi
+# 6 清理旧版本可能遗留的独立家长临时热点，避免干扰已有加密 WiFi
+for s in $(uci show wireless 2>/dev/null | sed -nE "s/^wireless\.(doti0_[^.=]+)=wifi-iface$/\1/p"); do
+	uci -q delete wireless.$s
+	log "清理旧家长临时热点 $s"
+done
+rm -f "$ETC/admin-wifi" "$ETC/temp-off"
 
-# 8 uhttpd 两个实例
+# 7 uhttpd 两个本地 Web 服务实例（8899 孩子查看页 / 8900 家长控制台）
 uci -q delete uhttpd.doti
 uci set uhttpd.doti_pub=uhttpd
 uci -q delete uhttpd.doti_pub.listen_http
@@ -156,9 +106,11 @@ uci -q delete uhttpd.doti_admin.listen_http
 uci add_list uhttpd.doti_admin.listen_http='0.0.0.0:8900'
 for x in doti_pub doti_admin; do
 	uci set uhttpd.$x.cgi_prefix=/doti
+	uci -q delete uhttpd.$x.index_page
+	uci add_list uhttpd.$x.index_page='index.html'
 	uci set uhttpd.$x.no_dirlists=1
 	uci set uhttpd.$x.rfc1918_filter=1
-	uci set uhttpd.$x.max_requests=3
+	uci set uhttpd.$x.max_requests=8
 done
 uci set uhttpd.doti_pub.home=/www-doti/pub
 uci set uhttpd.doti_pub.script_timeout=10
@@ -167,21 +119,26 @@ uci set uhttpd.doti_admin.home=/www-doti/admin
 uci set uhttpd.doti_admin.script_timeout=15
 uci set uhttpd.doti_admin.network_timeout=15
 
-# 9 流量卸载会绕过计数和限速
+# 8 便捷局域网域名 guard.lan（指向当前主 LAN IP）
+LAN_IP=$(uci -q get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | cut -d/ -f1)
+if [ -n "$LAN_IP" ]; then
+	uci set dhcp.guard_domain=domain
+	uci set dhcp.guard_domain.name='guard.lan'
+	uci set dhcp.guard_domain.ip="$LAN_IP"
+fi
+
+# 9 流量卸载会绕过 nftables 计数与限速，需关闭
 if [ "$(uci -q get firewall.@defaults[0].flow_offloading)" = "1" ]; then
 	uci set firewall.@defaults[0].flow_offloading=0
 	uci -q delete firewall.@defaults[0].flow_offloading_hw
-	log "关闭流量卸载（否则限速和计数不生效）"
+	log "关闭流量卸载（保证限速与时长统计生效）"
 fi
 
 uci commit network; uci commit dhcp; uci commit firewall; uci commit wireless; uci commit uhttpd
 
-# 认领限时从安装这一刻算 30 分钟
-mkdir -p /tmp/doti && cut -d. -f1 /proc/uptime > /tmp/doti/claim-from && echo install > /tmp/doti/claim-src
-
-# 11 后台生效
+# 10 后台生效
 (
-	sleep 3
+	sleep 2
 	/etc/init.d/network reload
 	wifi reload
 	/etc/init.d/dnsmasq reload
@@ -189,6 +146,6 @@ mkdir -p /tmp/doti && cut -d. -f1 /proc/uptime > /tmp/doti/claim-from && echo in
 	/etc/init.d/uhttpd restart
 	/etc/init.d/doti enable
 	/etc/init.d/doti restart
-	log "安装完成，编号 $CODE"
+	log "本地版安装初始化完成，编号 $CODE，家长请访问 http://${LAN_IP:-192.168.1.1}:8900"
 ) >/dev/null 2>&1 &
 exit 0

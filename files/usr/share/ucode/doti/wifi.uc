@@ -1,4 +1,4 @@
-// 孩子 WiFi 和家长 WiFi
+// 孩子 WiFi 管理
 'use strict';
 import * as fs from 'fs';
 
@@ -12,10 +12,8 @@ function sh(cmd) {
 	p.close();
 	return s ?? '';
 }
-// 没认领时家长 WiFi 用固定临时名，第一次设密码时改成带编号的名字
-export function adminSsid(code) { return 'DOTI-' + code + '-ADMIN'; };
-// 孩子 WiFi 名：DOTI-<编号>-0<N>（k1 → 01）
-export function kidSsid(code, key) { return 'DOTI-' + code + '-0' + substr(key, 1); };
+// 孩子 WiFi 默认名：Kids-<编号>-0<N>（k1 → 01）
+export function kidSsid(code, key) { return 'Kids-' + code + '-0' + substr(key, 1); };
 export function shq(s) { return "'" + replace(s, "'", "'\\''") + "'"; };
 export function kidNet(key) { return 'doti' + substr(key, 1); };
 
@@ -44,23 +42,6 @@ export function ifacesOf(o, net) {
 	return map(filter(sort(keys(o)), k => o[k].network == net), k => iface(o, k));
 };
 
-// 主网络上的热点，标出哪个是我们的家长 WiFi
-export function parentIfaces(o, code) {
-	return map(filter(ifacesOf(o, 'lan'), f => f.mode == 'ap'), f => ({ ...f, ours: f.ssid == adminSsid(code) }));
-};
-
-// 设家长密码的目标
-export function parentTargets(o, code) {
-	const all = parentIfaces(o, code);
-	if (!length(filter(all, f => f.ours))) return [];
-	return filter(all, f => f.ours || isOpen(f));
-};
-
-// 主网络上开着的热点都有密码
-export function parentHasPassword(o, code) {
-	return !length(filter(parentIfaces(o, code), f => f.disabled != '1' && isOpen(f)));
-};
-
 // `ubus call network.wireless status` → { k1: 开着吗 }
 export function actualOn(text, ks) {
 	let st = null;
@@ -76,6 +57,11 @@ export function actualOn(text, ks) {
 };
 
 export function validPassword(pw) { return type(pw) == 'string' && !!match(pw, /^[ -~]{8,63}$/); };
+export function validSsid(ssid) {
+	if (type(ssid) != 'string') return false;
+	const s = trim(ssid);
+	return length(s) >= 1 && length(s) <= 32 && !match(s, /[\x00-\x1f\x7f]/);
+};
 
 export function randDigits(n) {
 	const f = fs.open('/dev/urandom', 'r');
@@ -97,9 +83,9 @@ export function cmdsKey(ifs, pw) {
 	}
 	return out;
 };
-// 设家长密码：家长 WiFi 一开始就叫 DOTI-XXXX-ADMIN（不加密），首次设密码只加密码、不改名——
-// 手机看到同名网络从不加密变成加密，会当成新网络弹出输密码框（华为、iPhone 实测），不用先忘记网络
-export function cmdsParent(ifs, pw, code) { return cmdsKey(ifs, pw); };
+export function cmdsSsid(ifs, ssid) {
+	return map(ifs, f => 'set wireless.' + f.sec + '.ssid=' + shq(trim(ssid)));
+};
 
 // ---------- 读写 ----------
 export function load(b) { return parseShow(sh(b.uci + ' show wireless 2>/dev/null')); };

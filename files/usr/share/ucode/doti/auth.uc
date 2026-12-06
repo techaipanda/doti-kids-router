@@ -98,7 +98,16 @@ export function setProfile(list, o, nick, avatar) {
 	return [bump(list), null];
 };
 
-// 返回给小程序
+// 本地登录密码校验与加盐哈希
+export function validWebPw(pw) { return type(pw) == 'string' && !!match(pw, /^[ -~]{6,64}$/); };
+
+export function hashPassword(hmac, salt, pw) {
+	let h = hmac(salt, 'doti-web-pw|v1|' + pw);
+	for (let i = 1; i < 64; i++) h = hmac(salt, h + '|' + pw);
+	return h;
+};
+
+// 返回给前端
 export function toPublic(list, me) {
 	return map(list.parents, (p, i) => {
 		const b = p.by ? indexOf(list, p.by) : -1;

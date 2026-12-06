@@ -4,278 +4,156 @@
 'require poll';
 'require ui';
 
-// 一点守护状态页：服务状态，加上绑定到微信小程序的两步引导（没绑定时）或打开小程序的码（已绑定时）；管理都在微信小程序「一点守护」里
-// 二维码在浏览器里现场画（doti/qrcode.js，MIT），不请求任何外部服务：
-//   家长 WiFi：标准 WiFi 二维码，手机相机扫一下就连；小程序：普通链接二维码，微信扫了直接打开小程序的绑定页
-var MINI_URL = 'https://doti.top/b/?c=';
-var qrLoad = null;
+// 家庭上网守护（本地版）LuCI 状态页：展示运行状态、自检结果与本地手机/电脑 Web 控制台直达链接
 
-function loadQr() {
-	if (window.qrcode) return Promise.resolve();
-	if (!qrLoad) qrLoad = new Promise(function(ok) {
-		var s = document.createElement('script');
-		s.src = L.resource('doti/qrcode.js');
-		s.onload = ok; s.onerror = ok;   // 加载不了就不画码，只显示文字
-		document.head.appendChild(s);
-	});
-	return qrLoad;
-}
-
-// 颜色都走 CSS 变量，跟着 LuCI 主题的明亮 / 暗黑走；二维码底色始终是白的（暗底上扫不出来）
 var CSS = [
-	'.dt{--dt-card:#fbfaff;--dt-line:#e3dcff;--dt-ink:#1e1442;--dt-text:#555;--dt-brand:#5b3cf5;--dt-sub:#b9a8ff;',
-	'--dt-warn-bg:#fff8e1;--dt-warn-line:#f3dfa2;--dt-warn-ink:#7a5b00;--dt-red:#d6336c;--dt-orange:#d97706;--dt-closed-bg:#fff7f7;--dt-closed-line:#e0b4b4}',
-	'.dt.dt-dark{--dt-card:#211d33;--dt-line:#3d3566;--dt-ink:#ece8ff;--dt-text:#bcb6d3;--dt-brand:#a594ff;--dt-sub:#6f5fe0;',
-	'--dt-warn-bg:#352b10;--dt-warn-line:#6a5520;--dt-warn-ink:#f0d68f;--dt-red:#ff7aa5;--dt-orange:#f5a524;--dt-closed-bg:#3a2026;--dt-closed-line:#7d3c47}',
-	'.dt-warn{background:var(--dt-warn-bg);border:1px solid var(--dt-warn-line);color:var(--dt-warn-ink);border-radius:6px;padding:10px 14px;margin-bottom:14px;line-height:1.9}',
-	'.dt-warn-t{font-weight:700;font-size:15px;margin-bottom:4px;color:var(--dt-red)}',
-	'.dt .dt-red{color:var(--dt-red)}.dt .dt-orange{color:var(--dt-orange)}.dt .dt-muted{color:var(--dt-text)}',
-	'.dt-steps{display:flex;flex-wrap:wrap;align-items:stretch;gap:14px}',
-	'.dt-card{flex:1 1 260px;max-width:560px;border:1px solid var(--dt-line);border-radius:10px;padding:12px 16px;background:var(--dt-card);color:var(--dt-ink)}',
-	'.dt-card.dt-dim{opacity:.45}',
-	'.dt-title{font-weight:700}',
-	'.dt-badge{display:inline-block;width:22px;height:22px;line-height:22px;text-align:center;border-radius:50%;background:#5b3cf5;color:#fff;font-size:12px;margin-right:6px}',
-	'.dt-row{display:flex;flex-direction:column;align-items:stretch;gap:10px}',
-	'.dt-left{flex:0 0 auto;text-align:center}',
-	'.dt-tips{font-size:12px;line-height:1.85;color:var(--dt-text);border-top:1px dashed var(--dt-line);padding-top:8px}',
-	'.dt-tips b{color:var(--dt-ink)}',
-	'.dt-th{display:flex;align-items:center;gap:6px;font-weight:700;color:var(--dt-ink);margin-bottom:2px}',
-	'.dt-qi{display:inline-block;width:16px;height:16px;line-height:16px;border-radius:50%;background:var(--dt-ink);color:var(--dt-card);font-size:11px;font-weight:800;text-align:center}',
-	'.dt-sh{font-weight:700;color:var(--dt-ink);margin-top:6px;padding-left:6px;border-left:3px solid var(--dt-sub);line-height:1.4}',
-	'.dt-lbl{font-size:12px;color:var(--dt-text);white-space:nowrap}.dt-lbl b{color:var(--dt-brand)}.dt-mono{font-family:monospace}',
-	'.dt-arrow{flex:0 0 auto;display:flex;align-items:center;font-size:28px;font-weight:800;color:var(--dt-brand)}',
-	'.dt-closed{border:1px dashed var(--dt-closed-line);background:var(--dt-closed-bg);border-radius:8px;padding:12px;margin:8px auto;width:180px;height:180px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}',
-	'.dt-qr{margin:8px auto;padding:0;background:#fff;border-radius:8px;box-sizing:content-box;line-height:0}',
-	// 窄屏（手机上开后台）两张卡片上下排，箭头转成朝下
-	'@media (max-width:640px){.dt-card{flex-basis:100%;max-width:none}.dt-arrow{flex-basis:100%;justify-content:center;transform:rotate(90deg);height:28px}}'
+	'.fg{--fg-card:#f8faff;--fg-line:#dce3ff;--fg-ink:#111827;--fg-text:#4b5563;--fg-brand:#4f46e5;--fg-ok:#059669;--fg-bad:#dc2626;--fg-warn:#d97706}',
+	'.fg.fg-dark{--fg-card:#1b2032;--fg-line:#333c5c;--fg-ink:#f3f4f6;--fg-text:#9ca3af;--fg-brand:#818cf8;--fg-ok:#34d399;--fg-bad:#f87171;--fg-warn:#fbbf24}',
+	'.fg-hero{background:var(--fg-card);border:1px solid var(--fg-line);border-radius:12px;padding:16px 18px;margin-bottom:16px}',
+	'.fg-hero h3{margin:0 0 8px 0;color:var(--fg-ink);font-size:16px}',
+	'.fg-url{display:inline-flex;align-items:center;flex-wrap:wrap;gap:10px;margin:10px 0}',
+	'.fg-link-box{display:inline-block;padding:8px 14px;border-radius:8px;border:1px solid var(--fg-line);background:rgba(79,70,229,.08);color:var(--fg-brand);font-family:monospace;font-size:15px;font-weight:700;text-decoration:none}',
+	'.fg-tips{margin-top:10px;font-size:13px;line-height:1.85;color:var(--fg-text)}',
+	'.fg-muted{color:var(--fg-text)}',
+	'.fg-warn-txt{color:var(--fg-warn);font-weight:600}'
 ].join('');
 
 function addCss() {
-	if (document.getElementById('doti-css')) return;
-	document.head.appendChild(E('style', { 'id': 'doti-css' }, CSS));
+	if (document.getElementById('fg-css')) return;
+	document.head.appendChild(E('style', { 'id': 'fg-css' }, CSS));
 }
 
-// 主题是不是暗色：bootstrap 主题在 <html> 上标 data-darkmode；别的主题看页面实际背景色的亮度
 function isDark() {
 	var m = document.documentElement.getAttribute('data-darkmode');
-	if (m == 'true') return true;
-	if (m == 'false') return false;
+	if (m === 'true') return true;
+	if (m === 'false') return false;
 	var els = [ document.getElementById('maincontent'), document.body, document.documentElement ];
 	for (var i = 0; i < els.length; i++) {
 		if (!els[i]) continue;
 		var c = (getComputedStyle(els[i]).backgroundColor || '').match(/[\d.]+/g);
-		if (!c || (c.length > 3 && +c[3] == 0)) continue;
+		if (!c || (c.length > 3 && +c[3] === 0)) continue;
 		return (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) < 128;
 	}
 	return false;
 }
 
-// 画成 SVG（放大不糊）；库没加载上就空着
-function qr(text, size) {
-	var box = E('div', { 'class': 'dt-qr', 'style': 'width:' + size + 'px;height:' + size + 'px' });
-	if (window.qrcode) {
-		try {
-			var q = window.qrcode(0, 'M');
-			q.addData(text); q.make();
-			// 四周留 4 格白边（二维码标准要求），白边太窄有些手机扫不出来
-			var cell = Math.max(2, Math.floor(size / (q.getModuleCount() + 8)));
-			box.innerHTML = q.createSvgTag(cell, cell * 4);
-			var svg = box.firstChild;
-			if (svg) { svg.setAttribute('width', size); svg.setAttribute('height', size); }
-		} catch (e) { box.style.display = 'none'; }
-	}
-	else box.style.display = 'none';
-	return box;
+function good(ok, yes, no) {
+	return E('span', { 'style': 'color:' + (ok ? '#059669' : '#dc2626') + ';font-weight:600' }, ok ? yes : no);
 }
-
-// WiFi 二维码按安卓系统「分享 WiFi」生成的格式写（S 在前、带空的 P），各家相机、相册扫码都认；特殊字符要转义
-function wifiEsc(s) { return String(s).replace(/([\\;,:"])/g, '\\$1'); }
-
-function good(ok, yes, no) { return E('span', { 'style': 'color:' + (ok ? '#2e9e6b' : '#d6336c') + ';font-weight:600' }, ok ? yes : no); }
-function row(k, v) { return E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '33%' }, k), E('td', { 'class': 'td left' }, v) ]); }
+function row(k, v) {
+	return E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td left', 'width': '33%' }, k), E('td', { 'class': 'td left' }, v) ]);
+}
 function table(rows) { return E('table', { 'class': 'table' }, rows); }
 
-// 运行自检（主程序每 10 分钟查一次）：每一项正常打勾；有问题的标红，后面一句怎么办
 var HC_ITEMS = [
-	[ 'web', '网页服务', '小程序在家管理要用。可以试试重启路由器；还不行就重新运行一次安装命令' ],
-	[ 'nft', '防火墙规则', '孩子网络的限速、屏蔽靠它。可以试试重启路由器；还不行就重新运行一次安装命令' ],
-	[ 'mqtt', '门铃组件', '远程管理的操作要靠它及时送到路由器。重新运行一次安装命令会自动补装' ],
-	[ 'wdrv', '无线驱动', '' ],
-	[ 'admin', '家长 WiFi', '配好了但没起来。可以在「网络 → 无线」看看无线是不是关着' ],
-	[ 'kids', '孩子 WiFi', '有孩子网络没起来。可以在「网络 → 无线」看看无线是不是关着' ]
+	[ 'web', '本地 Web 控制台（8899 / 8900）', '手机端管理界面依赖 uhttpd，请尝试重启路由器或执行 /etc/init.d/uhttpd restart' ],
+	[ 'nft', 'nftables 防火墙限速与计数表', '孩子网络的限速、计时依赖 nftables；可尝试重启服务 /etc/init.d/doti restart' ],
+	[ 'wdrv', '无线开源驱动', '' ],
+	[ 'kids', '已启用的孩子 WiFi', '配好了但未正常广播，请到「网络 → 无线」确认射频未关闭' ],
+	[ 'dns', '孩子 DNS 屏蔽进程', '每个孩子网段独立运行的屏蔽 dnsmasq 未就绪，通常重启 doti 服务即可恢复' ]
 ];
+
 function ago(t) {
 	var m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
 	return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : Math.round(m / 60) + ' 小时前';
 }
-function when(t) {
-	var d = new Date(t * 1000), p = function(n) { return (n < 10 ? '0' : '') + n; };
-	return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
-}
-function healthSection(h, inst) {
-	if (!h || !Array.isArray(h.bad))
-		return E('div', { 'class': 'cbi-section' }, [ E('h3', {}, '运行自检'), E('p', { 'class': 'dt-muted' }, '一点守护启动 3 分钟后开始自检，之后每 10 分钟一次，请稍后刷新。') ]);
+
+function healthSection(h) {
+	if (!h || !Array.isArray(h.bad)) {
+		return E('div', { 'class': 'cbi-section' }, [
+			E('h3', {}, '运行自检'),
+			E('p', { 'class': 'fg-muted' }, '守护服务启动约 90 秒后开始自检，每 5 分钟更新一次，请稍后刷新查看。')
+		]);
+	}
 	var rows = HC_ITEMS.map(function(x) {
 		var bad = h.bad.indexOf(x[0]) >= 0, tip = x[2];
-		if (x[0] == 'wdrv') {
-			var drv = h.wdrv || (inst && inst.wdrv) || '';
-			tip = '这台路由器的无线驱动是 ' + (drv || '未知') + '（不是开源的 mac80211），一点守护管不了它的 WiFi：家长 WiFi、孩子 WiFi 都出不来。建议换用开源驱动（mt76）的固件，比如 OpenWrt 官方固件或文件名带 ubootmod 的版本';
-			return row(x[1], bad ? [ good(false, '', '不支持'), E('div', { 'class': 'dt-muted', 'style': 'margin-top:4px' }, tip) ] : good(true, '正常' + (drv ? '（' + drv + '）' : ''), ''));
+		if (x[0] === 'wdrv') {
+			var drv = h.wdrv || '';
+			tip = '检测到无线驱动为 ' + (drv || '未知') + '（非开源 mac80211），可能无法自动创建或开关孩子 WiFi；建议使用官方 OpenWrt 开源驱动固件';
+			return row(x[1], bad ? [ good(false, '', '不支持'), E('div', { 'class': 'fg-muted', 'style': 'margin-top:4px' }, tip) ] : good(true, '正常' + (drv ? '（' + drv + '）' : ''), ''));
 		}
-		if ((x[0] == 'admin' || x[0] == 'kids') && h.bad.indexOf('wdrv') >= 0) tip = '无线驱动不支持，见上一行';
-		return row(x[1], bad ? [ good(false, '', '有问题'), E('div', { 'class': 'dt-muted', 'style': 'margin-top:4px' }, tip) ] : good(true, '正常', ''));
+		if (x[0] === 'kids' && h.bad.indexOf('wdrv') >= 0) tip = '无线驱动不支持，见上一行';
+		return row(x[1], bad ? [ good(false, '', '有问题'), E('div', { 'class': 'fg-muted', 'style': 'margin-top:4px' }, tip) ] : good(true, '正常', ''));
 	});
-	var udpOk = !Array.isArray(h.opt) || h.opt.indexOf('udp') < 0;
-	rows.push(row('电脑版微信通道（可选）', udpOk ? good(true, '正常', '') : E('span', { 'class': 'dt-orange', 'style': 'font-weight:600' }, '没装上，只影响电脑版微信在家管理，手机不受影响')));
-	if (inst && inst.at) {
-		var src = inst.via == 'mirror' ? '依赖从国内镜像补装' : inst.via == 'sys' ? '依赖从系统自带的软件源补装' : '依赖本来就齐';
-		rows.push(row('这次安装', when(inst.at) + '，用时 ' + (inst.dur || 0) + ' 秒，' + src));
-	}
 	var n = h.bad.length;
 	return E('div', { 'class': 'cbi-section' }, [
 		E('h3', {}, '运行自检'),
-		E('p', {}, [ n ? good(false, '', n + ' 项有问题，下面标红的是原因和办法') : good(true, '各项都正常', ''), E('span', { 'class': 'dt-muted' }, '（' + ago(h.at) + '检查）') ]),
+		E('p', {}, [ n ? good(false, '', n + ' 项需要关注') : good(true, '各项核心组件均正常', ''), E('span', { 'class': 'fg-muted' }, '（' + ago(h.at) + '检查）') ]),
 		table(rows)
 	]);
 }
 
-// 二维码下面的说明：「家长 WiFi：DOTI-xxxx-ADMIN」「微信小程序：一点守护」
-function qrLabel(k, v, mono) {
-	return E('div', { 'class': 'dt-lbl' }, [ k, E('b', mono ? { 'class': 'dt-mono' } : {}, v) ]);
-}
-// 小提示的标题：前面一个圆圈问号小图标
-function tipHead() {
-	return E('div', { 'class': 'dt-th' }, [
-		E('span', { 'class': 'dt-qi' }, '?'),
-		'小提示'
-	]);
-}
-// 小提示里的分段小标题
-function subHead(t) { return E('div', { 'class': 'dt-sh' }, t); }
-
-// 一步一张卡片：标题在上，中间二维码（或重新开放），下面小提示
-function step(n, title, left, tips, dim) {
-	return E('div', { 'class': 'dt-card' + (dim ? ' dt-dim' : '') }, [
-		E('div', { 'class': 'dt-title' }, [ E('span', { 'class': 'dt-badge' }, '' + n), title ]),
-		E('div', { 'class': 'dt-row' }, [
-			E('div', { 'class': 'dt-left' }, left),
-			E('div', { 'class': 'dt-tips' }, tips)
-		])
-	]);
+function copyUrl(url) {
+	if (navigator.clipboard && navigator.clipboard.writeText) {
+		navigator.clipboard.writeText(url).then(function() {
+			ui.addNotification(null, E('p', {}, '已复制本地控制台地址：' + url), 'info');
+		}).catch(function() {
+			window.prompt('请复制下方链接在手机浏览器打开：', url);
+		});
+	} else {
+		window.prompt('请复制下方链接在手机浏览器打开：', url);
+	}
 }
 
 return view.extend({
 	load: function() {
-		return Promise.all([ fs.exec_direct('/usr/sbin/doti', [ 'info' ], 'json').catch(function() { return null; }), loadQr() ]).then(function(r) { return r[0]; });
-	},
-
-	reopen: function() {
-		var self = this;
-		return fs.exec('/usr/sbin/doti', [ 'reopen' ]).then(function(r) {
-			if (r.code != 0) ui.addNotification(null, E('p', {}, '没能重新开放：' + ((r.stdout || '') + (r.stderr || '')).trim()));
-			return self.load().then(function(x) { self.box.replaceChildren(self.body(x)); });
-		});
-	},
-
-	// 绑定到微信小程序：没绑定时两步（家长 WiFi 开着时第 1 步给 WiFi 码，关了给「重新开放」）；绑定后只留打开小程序的码
-	bind: function(d) {
-		var mini = MINI_URL + encodeURIComponent(d.code || '');
-		if (d.parents)
-			return E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, '用小程序管理'),
-				E('div', { 'style': 'display:flex;align-items:center;flex-wrap:wrap;gap:16px' }, [
-					E('div', { 'style': 'flex:0 0 auto;text-align:center' }, [ qr(mini, 160), qrLabel('微信小程序：', '一点守护') ]),
-					E('div', { 'style': 'line-height:2' }, [
-						E('div', {}, '用微信扫码打开「一点守护」'),
-						E('div', {}, '在家直接管，出门在外也能管；要再加家人，在小程序「家人」里邀请'),
-						E('div', { 'class': 'dt-muted' }, '扫不了码也可以在微信里搜索小程序「一点守护」')
-					])
-				])
-			]);
-		var left = d.claimLeft || 0, open = left > 0, name = d.parentWifi || '家长 WiFi';
-		var tip = function(t) { return E('div', {}, t); };
-		var first = open
-			? step(1, '手机连上家长 WiFi', [
-				qr('WIFI:S:' + wifiEsc(d.parentWifi || '') + ';T:nopass;P:;;', 180),
-				qrLabel('家长 WiFi：', name, true)
-			], [
-				tipHead(),
-				subHead('两种连接方式'),
-				tip('1. 苹果手机可直接使用相机扫上方二维码；安卓手机可尝试用下滑弹出的「控制中心」里的「扫一扫」'),
-				tip('2. 在手机「设置 → WLAN」里找到 ' + name + ' 热点，无需密码，点一下就能连'),
-				subHead('开放剩余时间'),
-				tip([ '还剩 ', E('b', { 'class': 'dt-orange' }, Math.ceil(left / 60) + ' 分钟'), ' 自动关闭，没绑定时只开 30 分钟' ])
-			])
-			: step(1, '手机连上家长 WiFi', [
-				E('div', { 'class': 'dt-closed' }, [
-					E('div', { 'style': 'font-weight:600' }, '家长 WiFi 已关闭'),
-					E('button', { 'class': 'cbi-button cbi-button-action', 'style': 'margin-top:10px', 'click': ui.createHandlerFn(this, 'reopen') }, '重新开放 30 分钟')
-				]),
-				qrLabel('家长 WiFi：', name, true)
-			], [
-				tipHead(),
-				tip('· 没绑定时家长 WiFi 只开 30 分钟，免得被别人连上'),
-				tip('· 点上方按钮再开 30 分钟；断电重开路由器也一样')
-			]);
-		return E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, '还差一步：绑定到微信小程序'),
-			E('div', { 'class': 'dt-steps' }, [
-				first,
-				E('div', { 'class': 'dt-arrow' }, '→'),
-				step(2, '用微信扫码绑定当前设备', [ qr(mini, 180), qrLabel('微信小程序：', '一点守护') ], open ? [
-					tipHead(),
-					subHead('扫码快捷操作'),
-					tip([ '· 手机先连上家长 WiFi ' + name + ' 热点后，用', E('b', {}, '微信「扫一扫」'), '上方二维码' ]),
-					tip('· 微信扫码会自动打开「一点守护」小程序，确认家长 WiFi 新密码，一键绑定当前路由器'),
-					subHead('手工搜索操作'),
-					tip('也可以直接在微信里搜索小程序「一点守护」，按照指引操作设备绑定')
-				] : [ tipHead(), tip('· 先完成第 1 步') ], !open)
-			])
-		]);
+		return fs.exec_direct('/usr/sbin/doti', [ 'info' ], 'json').catch(function() { return null; });
 	},
 
 	body: function(d) {
 		if (!d)
-			return E('div', { 'class': 'cbi-section' }, E('p', {}, '读不到一点守护的状态，请确认软件包已经装好。'));
-		var wifi = d.parentWifi || '—';
-		if (!d.parents && d.parentWifi) wifi += (d.claimLeft > 0 ? '（开放中，不用密码）' : '（已关闭，没绑定时只开 30 分钟）');
+			return E('div', { 'class': 'cbi-section' }, E('p', {}, '读不到守护服务状态，请确认软件包已经正确安装。'));
+
+		var host = window.location.hostname || '192.168.31.1';
+		var adminUrl = 'http://' + host + ':8900/';
+		var aliasUrl = 'http://guard.lan:8900/';
+		var stateNode = d.claimed
+			? (d.authSet
+				? good(true, '已初始化，正常防护中', '')
+				: E('span', { 'class': 'fg-warn-txt' }, '管理密码已重置，请打开控制台设置新密码'))
+			: E('span', { 'class': 'fg-warn-txt' }, '尚未初始化（请打开上方手机控制台完成 1 分钟向导）');
+
 		return E('div', {}, [
-			// root 临时密码放在最上面，进后台第一眼就能看到
-			d.rootTemp ? E('div', { 'class': 'dt-warn' }, [
-				E('div', { 'class': 'dt-warn-t' }, '关于 root 密码的安全设置'),
-				E('div', {}, [ '为了便于接下来操作设备绑定，会临时无密码开放 30 分钟的「一点守护」家长 WiFi 热点。「一点守护」程序检测到当前 OpenWrt 系统为默认 root 空密码，为了防止他人连接热点后 SSH 访问管理端进行操作，无密码家长 WiFi 热点开放期间会临时把 root 密码设置为 ', E('b', { 'class': 'dt-red' }, d.rootTemp), '。30 分钟未完成绑定，家长 WiFi 热点会自动关闭，root 密码自动恢复默认空密码；完成设备绑定后，root 密码会自动同步设置为家长 WiFi 热点新密码，确保安全的同时也方便你统一登录管理。建议尽快按照如下步骤完成设备绑定，减少无密码家长 WiFi 热点开放时间，避免被他人连接蹭网。' ])
-			]) : '',
-			d.code ? this.bind(d) : '',
+			E('div', { 'class': 'fg-hero' }, [
+				E('h3', {}, d.claimed ? '打开本地家长控制台（手机 / 电脑浏览器直连）' : '最后一步：打开本地控制台完成初始化'),
+				E('div', { 'class': 'fg-url' }, [
+					E('a', { 'class': 'fg-link-box', 'href': adminUrl, 'target': '_blank', 'rel': 'noopener' }, adminUrl),
+					E('a', { 'class': 'cbi-button cbi-button-action', 'href': adminUrl, 'target': '_blank', 'rel': 'noopener' }, '立即打开控制台'),
+					E('button', { 'class': 'cbi-button', 'click': function() { copyUrl(adminUrl); } }, '复制链接')
+				]),
+				E('div', { 'class': 'fg-tips' }, [
+					E('div', {}, [ '1. 无需微信、无需下载任何 App。手机连接家里现有的主 WiFi 后，直接在浏览器打开 ', E('b', {}, adminUrl), '（或局域网别名 ', E('b', {}, aliasUrl), '）。' ]),
+					E('div', {}, '2. 建议在手机浏览器菜单中选择「添加到主屏幕」，即可像独立应用一样一键调整孩子时长、固定睡眠时段与网站屏蔽规则。'),
+					E('div', {}, '3. 如忘记家长控制台密码，可通过路由器 SSH 执行命令 doti reset-pw 清除密码，原有孩子规则不受影响。')
+				])
+			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, '服务状态'),
 				table([
-					row('一点守护服务', good(d.running, '运行中', '没在运行')),
-					row('主程序版本', d.version ? d.version + (d.released ? '（' + d.released + '）' : '') : '—'),
-					row('路由器编号', d.code || '—'),
-					row('家长 WiFi', wifi),
-					row('绑定', d.parents ? good(true, '已绑定，' + d.parents + ' 位家人', '') : '还没绑定')
+					row('守护引擎', good(d.running, '运行中', '未运行')),
+					row('当前版本', d.version ? 'v' + d.version + (d.released ? '（' + d.released + '）' : '') : '—'),
+					row('本机编号', d.code || '—'),
+					row('孩子子网数量', (d.kidNets || 0) + ' 个独立受控 WiFi（k1 / k2 / k3）'),
+					row('初始化状态', stateNode)
 				])
 			]),
-			healthSection(d.health, d.install)
+			healthSection(d.health)
 		]);
 	},
 
 	render: function(d) {
 		var self = this;
 		addCss();
-		this.box = E('div', { 'class': 'dt' }, this.body(d));
-		// 主题样式加载完才看得出明暗：页面挂上后判断一次，之后每次刷新再对一次（切换主题、跟随系统）
-		var theme = function() { self.box.classList.toggle('dt-dark', isDark()); };
+		this.box = E('div', { 'class': 'fg' }, this.body(d));
+		var theme = function() { self.box.classList.toggle('fg-dark', isDark()); };
 		requestAnimationFrame(theme);
-		// bootstrap 主题跟随系统时会改 <html data-darkmode>，跟着变
 		if (window.MutationObserver) new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: [ 'data-darkmode' ] });
-		// 30 秒刷新一次：剩余分钟、绑定好了以后换成已绑定的样子
 		poll.add(function() {
 			return self.load().then(function(x) { self.box.replaceChildren(self.body(x)); theme(); });
-		}, 30);
+		}, 15);
 		return E('div', {}, [
-			E('h2', {}, '一点守护'),
-			E('div', { 'class': 'cbi-map-descr' }, '孩子上网时间管理：孩子网络用一会儿、慢一会儿，到点只限速不断网。上网规则、家人、上网记录都在微信小程序「一点守护」里管理。'),
+			E('h2', {}, '家庭上网守护（本地版）'),
+			E('div', { 'class': 'cbi-map-descr' }, '纯本地孩子上网时间管理：用一会儿、慢一会儿自动轮换，到点只限速不断网，全量管理均在局域网控制台完成。'),
 			this.box
 		]);
 	},

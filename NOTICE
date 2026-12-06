@@ -1,14 +1,11 @@
-一点守护（Doti）路由器端程序 doti-kids-router
-Copyright 2026 一点守护 https://doti.top
+家庭上网守护（本地版） — 派生修改自 doti-kids-router
+Original work Copyright 2026 xautlx (https://doti.top)
+Local standalone modifications Copyright 2026 techaipanda/doti-kids-router contributors
 
 本仓库代码按 Apache License 2.0 授权（见 LICENSE）。
-「一点守护」「Doti」的名称和图文标识（assets/logo-lockup*.svg）不在授权范围内：使用代码不代表可以用这些名称或标识发布产品或服务。
+按原作者 NOTICE 要求，原版「一点守护」「Doti」的名称与图文标识不在授权范围内，本派生版本已在界面、文档及默认 WiFi 名称中全部移除上述商标及原 Logo 资源（assets/logo-lockup*.svg）。
 
 The code in this repository is licensed under the Apache License 2.0 (see LICENSE).
-The names "一点守护" and "Doti" and the logos (assets/logo-lockup*.svg) are not licensed under it.
+Pursuant to the original NOTICE, the names "一点守护" / "Doti" and original logos are not licensed under Apache-2.0 and have been removed from this fork's UI, assets, and documentation.
 
-始终屏蔽名单 blocklist/always.txt 的成人、赌博类域名取自 StevenBlack/hosts（MIT License）；游戏、短视频和直播、影视等可选分类名单由一点守护从互联网公开信息收集整理。
-Adult and gambling domains in blocklist/always.txt come from StevenBlack/hosts (MIT License); the optional lists (games, short video & live streaming, films & series) were collected by Doti from public information on the internet.
-
-路由器后台状态页画二维码用的 files/www/luci-static/resources/doti/qrcode.js 是 Kazuhiko Arase 的 QR Code Generator for JavaScript（MIT License，版权声明在文件头）。
-files/www/luci-static/resources/doti/qrcode.js is QR Code Generator for JavaScript by Kazuhiko Arase (MIT License; notice kept in the file header).
+始终屏蔽名单 blocklist/always.txt 的成人、赌博类域名取自 StevenBlack/hosts（MIT License）；游戏、短视频和直播、影视等可选分类名单源自上游项目公开收集整理。

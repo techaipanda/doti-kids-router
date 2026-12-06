@@ -1,7 +1,7 @@
-// 上网记录：路由器上只给今天的；前几天的服务期内交给云端（历史统计），交上去就删，交不上最多留 KEEP_DAYS 天
+// 上网记录：路由器本地保留最近 KEEP_DAYS 天（无云端依赖）
 'use strict';
 
-export const KEEP_DAYS = 7;
+export const KEEP_DAYS = 30;
 
 // devs：这一步每台设备 { <MAC>: { on, d, u } }（d / u 是字节），没有按设备的判断时不传
 export function add(day, key, hour, limited, inUseSec, downKB, upKB, devs) {
@@ -88,6 +88,12 @@ export function expired(files, today) {
 // 还没交给云端的日子：usage/ 里今天以前的文件名，从早到晚
 export function pending(files, today) {
 	return sort(filter(files ?? [], f => match(f, /^[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$/) && substr(f, 0, 10) < today));
+};
+
+// 本地保存的历史日期列表（从近到远）
+export function availableDays(files) {
+	const days = map(filter(files ?? [], f => match(f, /^[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$/)), f => substr(f, 0, 10));
+	return sort(days, (a, b) => a > b ? -1 : (a < b ? 1 : 0));
 };
 
 // 设备档案：主机名、类型（常驻程序记的）和家长起的名字；名字按 MAC 找，找不到再按主机名找（换了随机 MAC 的同一台）

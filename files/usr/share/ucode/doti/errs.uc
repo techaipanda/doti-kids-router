@@ -2,7 +2,7 @@
 // 只记在内存盘，随主程序的数据包（report.json）报到时带上；上报前统一清理（MAC、IP、WiFi 名、密码之类）
 'use strict';
 
-export const TYPES = ['crash', 'stall', 'loop', 'nft', 'dns', 'cloud', 'store', 'bell', 'wifi', 'usage'];
+export const TYPES = ['crash', 'stall', 'loop', 'nft', 'dns', 'store', 'wifi', 'usage'];
 export const MAX_TYPES = 10, MSG_MAX = 120, CTX_LINES = 8, CTX_PER_DAY = 3, DEDUP = 60, SYS_LINES = 6;
 
 // 按字节截断但不切坏 UTF-8（续字节 10xxxxxx 不能当开头）
@@ -14,15 +14,15 @@ export function cut(s, n) {
 	return substr(s, 0, i) + '…';
 };
 
-// 清理：MAC 全遮；IPv4 只留前两段；DOTI- 开头的 WiFi 名只留编号部分；「」和引号里的名字（WiFi 名、设备名、称呼）换成占位；
+// 清理：MAC 全遮；IPv4 只留前两段；「」和引号里的名字（WiFi 名、设备名、称呼）换成占位；
 // key= / password / passwd / pw 后面的值去掉
 export function scrub(s) {
 	s = '' + (s ?? '');
 	s = replace(s, /[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}/g, 'xx:xx:xx:xx:xx:xx');
 	s = replace(s, /([0-9]{1,3})\.([0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}/g, (m, a, b) => a + '.' + b + '.x.x');
 	s = replace(s, /(key|password|passwd|pw|secret|token)(["']?[ \t]*[=:][ \t]*)("[^"]*"|'[^']*'|[^ \t,;}]+)/gi, (m, k, sep) => k + sep + '***');
-	s = replace(s, /「[^」]*」/g, (m) => match(m, /^「DOTI-[0-9A-F]{4}(-[0-9A-Z]+)?」$/) ? m : '「…」');
-	s = replace(s, /"([^"]{1,64})"/g, (m, x) => match(x, /^DOTI-[0-9A-F]{4}(-[0-9A-Z]+)?$/) || match(x, /^[a-z_.]{1,32}$/) ? m : '"…"');
+	s = replace(s, /「[^」]*」/g, '「…」');
+	s = replace(s, /"([^"]{1,64})"/g, (m, x) => match(x, /^[a-z_.]{1,32}$/) ? m : '"…"');
 	return s;
 };
 
