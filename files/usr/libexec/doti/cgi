@@ -3,7 +3,7 @@
 'use strict';
 import * as fs from 'fs';
 import { hmacSha256, sha256 } from 'doti.hmac';
-import { claim as listClaim, ctEq, emptyList, hashPassword, indexOf as listIndex, isParent, remove as listRemove, setProfile, sign, toPublic, validWebPw, verify } from 'doti.auth';
+import { claim as listClaim, ctEq, emptyList, hashPassword, indexOf as listIndex, isParent, PW_ROUNDS_V1, PW_ROUNDS_V2, remove as listRemove, setProfile, sign, toPublic, validWebPw, verify } from 'doti.auth';
 import { cleanText, defaults, fromTemplate, merge as settingsMerge, NAME_MAX, NET_KEYS, restore as settingsRestore, TEMPLATES } from 'doti.settings';
 import { make as opsMake } from 'doti.ops';
 import { etc, readJson, tmp, waitApplied, bumpGen, withLock, writeJson, writeSecret } from 'doti.store';
@@ -208,7 +208,7 @@ H.claim = (c) => {
 
 	const wb = wifiBins(), o = wifiLoad(wb);
 	const salt = hexRand(16);
-	const authObj = { v: 1, ver: 1, salt, hash: hashPassword(hmacSha256, salt, b.password), at: t };
+	const authObj = { v: 2, rounds: PW_ROUNDS_V2, ver: 1, salt, hash: hashPassword(hmacSha256, salt, b.password, PW_ROUNDS_V2), at: t };
 
 	const r = withLock(() => {
 		if (length(parentsList().parents) > 0 || localAuth()?.hash) return [null, 'CLAIMED'];
@@ -256,7 +256,7 @@ H.resetpw = (c) => {
 	if (!validWebPw(b.password)) return fail('WEB_PASSWORD');
 	const t = syncTimeIfUnsynced(b.clientTime);
 	const salt = hexRand(16);
-	const authObj = { v: 1, ver: int(t), salt, hash: hashPassword(hmacSha256, salt, b.password), at: t };
+	const authObj = { v: 2, rounds: PW_ROUNDS_V2, ver: int(t), salt, hash: hashPassword(hmacSha256, salt, b.password, PW_ROUNDS_V2), at: t };
 	const r = withLock(() => {
 		const ps = parentsList();
 		if (!length(ps.parents)) return [false, 'NOT_CLAIMED'];
@@ -275,9 +275,14 @@ H.login = (c) => {
 	if (!length(ps.parents)) return fail('NOT_CLAIMED');
 	if (!auth?.hash) return fail('BAD_REQUEST');
 	if (type(b.password) != 'string' || !length(b.password)) return fail('BAD_PASSWORD');
-	const got = hashPassword(hmacSha256, auth.salt ?? '', b.password);
+	const rounds = auth.rounds ?? (auth.v == 1 ? PW_ROUNDS_V1 : PW_ROUNDS_V2);
+	const got = hashPassword(hmacSha256, auth.salt ?? '', b.password, rounds);
 	if (!ctEq(got, auth.hash)) return fail('BAD_PASSWORD');
 	const t = syncTimeIfUnsynced(b.clientTime);
+	if (rounds != PW_ROUNDS_V2) {
+		const nsalt = hexRand(16);
+		writeSecret(etc('local_auth.json'), { v: 2, rounds: PW_ROUNDS_V2, ver: auth.ver ?? 1, salt: nsalt, hash: hashPassword(hmacSha256, nsalt, b.password, PW_ROUNDS_V2), at: t });
+	}
 	return ok({ parents: toPublic(ps, 'admin') }, [issueCookie(c.id, auth.ver ?? 1, t)]);
 };
 
@@ -289,10 +294,11 @@ H.password = (c) => {
 	const r = withLock(() => {
 		const auth = localAuth();
 		if (!auth?.hash) return [null, 'BAD_REQUEST'];
-		const oldHash = hashPassword(hmacSha256, auth.salt ?? '', b.oldPassword);
+		const rounds = auth.rounds ?? (auth.v == 1 ? PW_ROUNDS_V1 : PW_ROUNDS_V2);
+		const oldHash = hashPassword(hmacSha256, auth.salt ?? '', b.oldPassword, rounds);
 		if (!ctEq(oldHash, auth.hash)) return [null, 'BAD_PASSWORD'];
 		const salt = hexRand(16), ver = (auth.ver ?? 1) + 1;
-		const next = { v: 1, ver, salt, hash: hashPassword(hmacSha256, salt, b.newPassword), at: c.now };
+		const next = { v: 2, rounds: PW_ROUNDS_V2, ver, salt, hash: hashPassword(hmacSha256, salt, b.newPassword, PW_ROUNDS_V2), at: c.now };
 		if (!writeSecret(etc('local_auth.json'), next)) return [null, 'INTERNAL'];
 		return [next, null];
 	}, c.now);

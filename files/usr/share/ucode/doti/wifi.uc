@@ -99,8 +99,15 @@ export function state(b, ks) { return actualOn(sh(b.ubus + ' call network.wirele
 // 执行 uci 命令、提交，后台 2 秒后重载 WiFi
 export function apply(b, cmds) {
 	if (!length(cmds)) return false;
-	for (let c in cmds) system(b.uci + ' ' + c);
-	system(b.uci + ' commit wireless');
-	system('(sleep 2; ' + b.wifi + ' reload) >/dev/null 2>&1 &');
+	const p = fs.popen(b.uci + ' batch >/dev/null 2>&1', 'w');
+	if (p) {
+		for (let c in cmds) p.write(c + '\n');
+		p.write('commit wireless\n');
+		p.close();
+	} else {
+		for (let c in cmds) system(b.uci + ' ' + c);
+		system(b.uci + ' commit wireless');
+	}
+	system('(sleep 2; ' + b.wifi + ' reload) </dev/null >/dev/null 2>&1 &');
 	return true;
 };

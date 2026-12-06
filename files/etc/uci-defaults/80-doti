@@ -116,8 +116,8 @@ uci set uhttpd.doti_pub.home=/www-doti/pub
 uci set uhttpd.doti_pub.script_timeout=10
 uci set uhttpd.doti_pub.network_timeout=10
 uci set uhttpd.doti_admin.home=/www-doti/admin
-uci set uhttpd.doti_admin.script_timeout=15
-uci set uhttpd.doti_admin.network_timeout=15
+uci set uhttpd.doti_admin.script_timeout=30
+uci set uhttpd.doti_admin.network_timeout=30
 
 # 8 便捷局域网域名 guard.lan（指向当前主 LAN IP）
 LAN_IP=$(uci -q get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | cut -d/ -f1)
