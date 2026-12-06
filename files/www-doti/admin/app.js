@@ -14,8 +14,13 @@
   };
   var CATS = [
     { id: 'game', label: '屏蔽游戏网站与平台' },
-    { id: 'short-video-live', label: '屏蔽短视频与直播' },
+    { id: 'short-video-live', label: '屏蔽短视频与直播（含 B站/抖音/快手）' },
     { id: 'movie-tv-vod', label: '屏蔽影视与点播站' }
+  ];
+  var DOM_BUNDLES = [
+    { id: 'bili', label: '+ B站全套域名', domains: ['bilibili.com', 'bilivideo.com', 'bilivideo.cn', 'hdslb.com', 'biliapi.net', 'biliapi.com', 'b23.tv', 'acg.tv'] },
+    { id: 'dy', label: '+ 抖音全套域名', domains: ['douyin.com', 'iesdouyin.com', 'amemv.com', 'douyinvod.com', 'douyincdn.com', 'douyinpic.com', 'douyinstatic.com'] },
+    { id: 'xhs', label: '+ 小红书域名', domains: ['xiaohongshu.com', 'xhscdn.com', 'xhslink.com'] }
   ];
   var PERIOD_MAP = {
     smartOpen: ['智能开放中', 'b-ok'],
@@ -551,17 +556,23 @@
     html += '<div class="card">' +
       '<div class="card-h"><div class="card-title">不良网站与娱乐屏蔽</div></div>' +
       '<div class="meta-row"><span>成人 / 赌博 / 诈骗网站屏蔽（始终开启）</span><span class="badge b-ok">已生效</span></div>' +
+      '<div class="meta-row"><div><div><b>拦截加密 DNS（DoT / DoH / App HTTPDNS）</b></div><div class="small muted">防止手机私有 DNS、浏览器安全 DNS 及 B站等 App 绕过域名屏蔽（强烈建议开启）</div></div>' +
+        '<label class="switch"><input type="checkbox" id="r-nodoh"' + (d.allowDoh !== true ? ' checked' : '') + '><span class="slider"></span></label></div>' +
       CATS.map(function (c) {
         var checked = catsOn.indexOf(c.id) >= 0;
         return '<div class="meta-row"><span>' + esc(c.label) + '</span>' +
           '<label class="switch"><input type="checkbox" class="r-cat" data-cat="' + c.id + '"' + (checked ? ' checked' : '') + '><span class="slider"></span></label></div>';
       }).join('') +
       '<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">' +
-        '<div class="small" style="font-weight:600;margin-bottom:6px">自定义屏蔽域名（所有孩子网络共用，可在当前孩子页单独点击豁免）</div>' +
+        '<div class="small" style="font-weight:600;margin-bottom:6px">自定义屏蔽域名（所有孩子网络共用，可在当前孩子页点击域名切换放行）</div>' +
         '<div style="display:flex;gap:8px">' +
-          '<input id="r-new-dom" class="input" placeholder="输入域名，例如 bilibili.com">' +
+          '<input id="r-new-dom" class="input" placeholder="输入主域名，例如 bilibili.com">' +
           '<button class="btn btn-primary" data-act="add-dom" style="flex-shrink:0">添加</button>' +
         '</div>' +
+        '<div class="chips" style="margin-top:8px">' + DOM_BUNDLES.map(function (b) {
+          return '<button class="chip" data-act="add-bundle" data-bundle="' + b.id + '">' + esc(b.label) + '</button>';
+        }).join('') + '</div>' +
+        '<div class="small muted" style="margin-top:6px">提示：仅屏蔽主域名 bilibili.com 时，B站 App 仍可能读取图片/视频 CDN（如 hdslb.com / biliapi.net）；可点上方「+ B站全套域名」一并屏蔽。</div>' +
         '<div class="tag-list">' + (customList.length ? customList.map(function (dom) {
           var isOff = offList.indexOf(dom) >= 0;
           return '<span class="dom-tag' + (isOff ? ' off' : '') + '">' +
@@ -572,7 +583,7 @@
     '</div>';
 
     html += '<div class="card">' +
-      '<div class="card-h"><div class="card-title">限速强度与防绕过设置</div></div>' +
+      '<div class="card-h"><div class="card-title">限速强度与高级设置</div></div>' +
       '<div class="field"><label>到点限速后的网速</label><select id="r-kbps" class="select">' +
         '<option value="0"' + (d.limitKbps === 0 ? ' selected' : '') + '>0 kbps（彻底断外网）</option>' +
         '<option value="100"' + (d.limitKbps === 100 ? ' selected' : '') + '>100 kbps（极慢 · 可发文字消息，默认推荐）</option>' +
@@ -580,8 +591,6 @@
       '</select></div>' +
       '<div class="meta-row"><div><div>家里内网流量也计入时间与限速</div><div class="small muted">默认关闭（打印机/NAS 不受限）；家里有旁路由或代理时可打开</div></div>' +
         '<label class="switch"><input type="checkbox" id="r-lanlimit"' + (d.lanFree === false ? ' checked' : '') + '><span class="slider"></span></label></div>' +
-      '<div class="meta-row"><div><div>拦截常见加密 DNS（DoT / DoH）</div><div class="small muted">防止孩子在浏览器手动开启安全 DNS 绕过屏蔽名单</div></div>' +
-        '<label class="switch"><input type="checkbox" id="r-nodoh"' + (d.allowDoh === false ? ' checked' : '') + '><span class="slider"></span></label></div>' +
       '<div class="field" style="margin-top:10px;margin-bottom:0"><label>孩子访问 :8899 状态页显示的内容</label><select id="r-kidview" class="select">' +
         '<option value="detail"' + (d.kidView !== 'simple' ? ' selected' : '') + '>详细信息（剩余分钟 + 今日已用 + 规则作息）</option>' +
         '<option value="simple"' + (d.kidView === 'simple' ? ' selected' : '') + '>极简模式（仅显示当前是否开放）</option>' +
@@ -879,6 +888,11 @@
 
   function doSaveRules() {
     syncDraftFromDom();
+    var inpPending = $('#r-new-dom');
+    if (inpPending && inpPending.value.trim()) {
+      var pendDm = cleanDomainClient(inpPending.value);
+      if (pendDm && S.draftCustom.length < 200 && S.draftCustom.indexOf(pendDm) < 0) S.draftCustom.push(pendDm);
+    }
     var st = S.snap && S.snap.settings;
     if (!st || !S.draft) return;
     for (var i = 0; i < (S.draft.windows || []).length; i++) {
@@ -1133,12 +1147,27 @@
     if (act === 'add-dom') {
       syncDraftFromDom();
       var inp = $('#r-new-dom'), dm = cleanDomainClient(inp && inp.value);
-      if (!dm) { toast('请输入合法域名，例如 example.com', true); return; }
+      if (!dm) { toast('请输入合法域名，例如 bilibili.com', true); return; }
       if (S.draftCustom.length >= 200) { toast('自定义域名已达 200 条上限', true); return; }
       if (S.draftCustom.indexOf(dm) < 0) S.draftCustom.push(dm);
       if (inp) inp.value = '';
       S.draftDirty = true;
       renderMainBody();
+      return;
+    }
+    if (act === 'add-bundle') {
+      syncDraftFromDom();
+      var bid = el.getAttribute('data-bundle'), bobj = null;
+      for (var bi = 0; bi < DOM_BUNDLES.length; bi++) if (DOM_BUNDLES[bi].id === bid) bobj = DOM_BUNDLES[bi];
+      if (bobj) {
+        var added = 0;
+        bobj.domains.forEach(function (dm) {
+          if (S.draftCustom.length < 200 && S.draftCustom.indexOf(dm) < 0) { S.draftCustom.push(dm); added++; }
+        });
+        S.draftDirty = true;
+        renderMainBody();
+        toast(added ? '已添加 ' + added + ' 个关联域名，请点下方保存' : '这些关联域名已在屏蔽列表中');
+      }
       return;
     }
     if (act === 'del-dom') {

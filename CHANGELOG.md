@@ -2,6 +2,16 @@
 
 家庭上网守护（本地版）每个版本的变化。历史版本（2.3.3 及以前）源自上游 `xautlx/doti-kids-router`。
 
+## [3.0.3] - 2026-12-06
+
+### 域名屏蔽与稳定修复
+- **修复手机浏览器和 App 绕过域名屏蔽的问题**：
+  - 将「拦截加密 DNS（DoT / DoH / App HTTPDNS）」改为**默认开启**（`ALLOW_DOH_DEFAULT = false`），防止手机私有 DNS、浏览器安全 DNS 及 B 站等 App 的 HTTPDNS 直接绕过路由器 53 端口。
+  - 扩充国内主流 DoH / HTTPDNS 拦截 IP（新增阿里云 `203.107.1.0/24` HTTPDNS 网段、腾讯 `119.28.28.28` / `182.254.116.116` 等并覆盖 `80`/`443` 端口），屏蔽页关闭孩子子网 IPv6 DHCPv6/RA 防止 IPv6 DNS 旁路。
+  - 将屏蔽名单 `address=/域名/` 改为返回 `NXDOMAIN`（空目标），同时拦截 `HTTPS`（TYPE 65）/ `AAAA` / `A` 记录，避免现代浏览器从 `HTTPS` DNS 记录中获取 `ipv4hint` 真实 IP。
+  - 优化 `dnsmasq` 规则重载窗口：重载时保留 `:5390`~`:5392` NAT 重定向，避免切换瞬间短暂漏出未过滤 DNS；新增 B 站全套域名扩充与控制台「+ B站/抖音/小红书」关联域名一键补全。
+- **修复 `/doti/history` 接口异常**：将 `summarizeDay()` 声明移到 `H.history` 之前，解决 `ucode` 下 `access to undeclared variable summarizeDay` 报错。
+
 ## [3.0.2] - 2026-12-06
 
 ### 性能与稳定性修复

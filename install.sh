@@ -1,6 +1,6 @@
 #!/bin/sh
 # 家庭上网守护（本地版）安装脚本：
-#   1) 本地离线包直接安装：sh install.sh /tmp/doti-kids-router_3.0.2-1_all.ipk
+#   1) 本地离线包直接安装：sh install.sh /tmp/doti-kids-router_3.0.3-1_all.ipk
 #   2) 从 GitHub Releases 自动下载安装：sh install.sh [tag，默认 latest]
 REPO='techaipanda/doti-kids-router'
 MIRRORS="${DOTI_MIRRORS:-https://gh-proxy.com/https://github.com/$REPO/releases

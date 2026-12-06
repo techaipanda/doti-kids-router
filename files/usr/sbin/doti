@@ -21,7 +21,7 @@ import { collect as envCollect } from 'doti.env';
 import { check as hcCheck } from 'doti.health';
 import { note as errsNote } from 'doti.errs';
 
-const VERSION = '3.0.2';
+const VERSION = '3.0.3';
 const TREND_N = 60, TICK = 10, DT_MAX = 120, REAPPLY = 600, BASE_SAVE = 3600, WANT_ON = 3, WANT_OFF = 6, SEG_JITTER = 90, CONFIRM_TICKS = 3, LIMIT_KBPS = 100;
 const cfg = {
 	nft: getenv('DOTI_NFT') || 'nft',
@@ -107,7 +107,18 @@ function nets() { return readJson(etc('nets.json'), []); }
 function loadConf(id) {
 	const ns = nets(), keys = map(ns, n => n.key);
 	let s = readJson(etc('settings.json'), null);
-	if (!s) { s = settingsDefaults(keys, id.code); writeJson(etc('settings.json'), s); }
+	if (!s) {
+		s = settingsDefaults(keys, id.code);
+		writeJson(etc('settings.json'), s);
+		writeText(etc('doh-default-v303'), '1');
+	} else if (!exists(etc('doh-default-v303'))) {
+		let chg = false;
+		for (let n in (s.networks ?? [])) {
+			if (n.allowDoh !== false) { n.allowDoh = false; n.ver = (n.ver ?? 1) + 1; chg = true; }
+		}
+		if (chg) writeJson(etc('settings.json'), s);
+		writeText(etc('doh-default-v303'), '1');
+	}
 	return { nets: ns, settings: s, today: readJson(etc('today.json'), null) ?? { seq: 0, plans: {} },
 		parents: readJson(etc('parents.json'), null) };
 }
@@ -149,7 +160,7 @@ let det = null, ctState = { seen: {} }, snapPrev = null, limitedNow = {}, lastBa
 let busy = {}, busyHit = {}, busyMiss = {}, want = {}, seg = {};
 let usage = null, usageDay = '', usageHour = -1, stateHour = -1, lastStatus = null, trend = {};
 let rrmAt = 0, wifiKey = null, baseKey = null;
-let blkConf = null, blkKey = null, blkStat = null;
+let blkConf = null, blkKey = null, blkStat = null, dnsDownSince = {};
 let evMem = {}, evDay = '', evBoot = +(split(fs.readfile('/proc/uptime') ?? '0', ' ')[0]) < 300 ? 'reboot' : 'restart';
 
 function lanFreeOf(ns) { return !!(ns?.lanFree ?? LAN_FREE_DEFAULT); }
@@ -219,9 +230,20 @@ function blockTick(c) {
 		if (changed) log('屏蔽名单更新：v' + (d[1]?.ver ?? 0) + '，自定义 ' + length(custom));
 		blkConf = all;
 	}
-	const ports = {}, devs = [];
-	for (let n in c.nets) if (index(NET_KEYS, n.key) >= 0 && dnsAlive(n.key)) { push(devs, n.dev); ports[n.dev] = dnsPort(n.key); }
-		else if (index(NET_KEYS, n.key) >= 0 && mono() - runStart > 600) errNote('dns', n.key + ' 的屏蔽名单 DNS 没在跑，先用系统 DNS');
+	const ports = {}, devs = [], mNow = mono();
+	for (let n in c.nets) if (index(NET_KEYS, n.key) >= 0) {
+		if (dnsAlive(n.key)) {
+			dnsDownSince[n.key] = null;
+			push(devs, n.dev); ports[n.dev] = dnsPort(n.key);
+		} else {
+			dnsDownSince[n.key] ??= mNow;
+			if (mNow - dnsDownSince[n.key] < 20) {
+				push(devs, n.dev); ports[n.dev] = dnsPort(n.key);
+			} else if (mNow - runStart > 600) {
+				errNote('dns', n.key + ' 的屏蔽名单 DNS 没在跑，先用系统 DNS');
+			}
+		}
+	}
 	sort(devs);
 	const guard = filter(devs, x => { for (let n in c.nets) if (n.dev == x) return !(netSettings(c, n.key)?.allowDoh ?? ALLOW_DOH_DEFAULT); return false; });
 	const key = join(',', map(devs, x => x + ':' + ports[x])) + '|' + join(',', guard);

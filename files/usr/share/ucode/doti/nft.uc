@@ -91,7 +91,7 @@ export function dnsRuleset(devs, port, dohIps, guard) {
 	let s = 'table inet ' + t + '\ndelete table inet ' + t + '\n';
 	if (!length(devs)) return s;
 	s += 'table inet ' + t + ' {\n';
-	if (length(dohIps)) s += sprintf('\tset doh { type ipv4_addr; elements = { %s } }\n', join(', ', dohIps));
+	if (length(dohIps)) s += sprintf('\tset doh { type ipv4_addr; flags interval; elements = { %s } }\n', join(', ', dohIps));
 	s += '\tchain redir {\n\t\ttype nat hook prerouting priority dstnat - 1; policy accept;\n';
 	const byPort = {};
 	for (let d in devs) {
@@ -109,7 +109,7 @@ export function dnsRuleset(devs, port, dohIps, guard) {
 	if (length(guard)) {
 		const gs = join(', ', map(guard, d => '"' + d + '"'));
 		s += sprintf('\t\tiifname { %s } tcp dport 853 reject with tcp reset\n\t\tiifname { %s } udp dport 853 drop\n', gs, gs);
-		if (length(dohIps)) s += sprintf('\t\tiifname { %s } ip daddr @doh tcp dport 443 reject with tcp reset\n\t\tiifname { %s } ip daddr @doh udp dport 443 drop\n', gs, gs);
+		if (length(dohIps)) s += sprintf('\t\tiifname { %s } ip daddr @doh tcp dport { 80, 443 } reject with tcp reset\n\t\tiifname { %s } ip daddr @doh udp dport { 80, 443 } drop\n', gs, gs);
 	}
 	return s + '\t}\n}\n';
 };

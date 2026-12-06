@@ -29,7 +29,12 @@ haokan.baidu.com  # 好看视频
 # 哔哩哔哩、AcFun（两头都占，孩子主要是在上面刷）
 bilibili.com
 bilivideo.com
+bilivideo.cn
 hdslb.com
+biliapi.net
+biliapi.com
+b23.tv
+acg.tv
 acfun.cn
 
 # 直播

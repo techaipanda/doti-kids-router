@@ -52,6 +52,9 @@ for i in 1 2 3; do
 		uci set dhcp.$n.leasetime=12h
 		log "建孩子网络 $n（$ip）"
 	fi
+	uci set dhcp.$n.ra=disabled
+	uci set dhcp.$n.dhcpv6=disabled
+	uci set network.$n.ip6assign=0
 	uci set firewall.${n}_zone=zone
 	uci set firewall.${n}_zone.name=$n
 	uci set firewall.${n}_zone.network=$n

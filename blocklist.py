@@ -13,8 +13,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, 'blocklist')
 CATS = ['always', 'game', 'short-video-live', 'movie-tv-vod']
 CANARY = ['use-application-dns.net', 'mask.icloud.com', 'mask-h2.icloud.com']
-DOH_NAMES = ['dns.google', 'dns.google.com', 'cloudflare-dns.com', 'mozilla.cloudflare-dns.com', 'one.one.one.one', 'dns.quad9.net',
-             'doh.pub', 'dot.pub', 'dns.alidns.com', 'doh.360.cn', 'dot.360.cn', 'dns.adguard.com', 'dns.adguard-dns.com', 'doh.opendns.com', 'dns.nextdns.io']
+DOH_NAMES = [
+    'dns.google', 'dns.google.com', 'cloudflare-dns.com', 'mozilla.cloudflare-dns.com', 'one.one.one.one', 'dns.quad9.net',
+    'doh.pub', 'dot.pub', 'dns.pub', 'dns.alidns.com', 'httpdns-api.aliyuncs.com', 'httpdns.alicdn.com',
+    'doh.360.cn', 'dot.360.cn', 'dns.adguard.com', 'dns.adguard-dns.com', 'doh.opendns.com', 'dns.nextdns.io',
+    'doh.dns.sb', 'dns.jd.com', 'dns.weixin.qq.com', 'httpdns.bilivideo.com', 'httpdns.hdslb.com',
+]
 DOMAIN = re.compile(r'^[a-z0-9-]+(\.[a-z0-9-]+)+$')
 
 
@@ -41,7 +45,7 @@ def load(cat):
 
 
 def conf(domains):
-    return ''.join(f'address=/{d}/192.0.2.1\naddress=/{d}/::\n' for d in domains)
+    return ''.join(f'address=/{d}/\n' for d in domains)
 
 
 def generate(out_dir):

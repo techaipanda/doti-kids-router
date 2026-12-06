@@ -415,6 +415,15 @@ H.usage = (c) => {
 	return ok({ date, days: [{ date, networks: nets, ...(day._ev ? { events: day._ev } : {}) }], devices });
 };
 
+function summarizeDay(date, today) {
+	const day = date == today
+		? (readJson(tmp('usage-now.json'), null) ?? readJson(etc('usage/' + date + '.json'), {}))
+		: readJson(etc('usage/' + date + '.json'), {});
+	let openMin = 0, limitMin = 0, bytes = 0;
+	for (let x in usageApi(day)) for (let h in x.hours) { openMin += h.openMin; limitMin += h.limitMin; bytes += h.bytes; }
+	return { date, openMin, limitMin, bytes };
+}
+
 H.history = (c) => {
 	const today = todayDate(c.now), files = fs.lsdir(etc('usage')) ?? [];
 	const dates = availableDays(files);
@@ -425,14 +434,6 @@ H.history = (c) => {
 	}
 	return ok({ days: map(dates, d => summarizeDay(d, today)) });
 };
-function summarizeDay(date, today) {
-	const day = date == today
-		? (readJson(tmp('usage-now.json'), null) ?? readJson(etc('usage/' + date + '.json'), {}))
-		: readJson(etc('usage/' + date + '.json'), {});
-	let openMin = 0, limitMin = 0, bytes = 0;
-	for (let x in usageApi(day)) for (let h in x.hours) { openMin += h.openMin; limitMin += h.limitMin; bytes += h.bytes; }
-	return { date, openMin, limitMin, bytes };
-}
 
 H.speed = (c) => {
 	const t = readJson(tmp('trend.json'), null) ?? {};

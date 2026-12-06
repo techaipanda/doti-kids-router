@@ -35,8 +35,8 @@ export const LIMIT_KBPS = [0, 100, 500], LIMIT_KBPS_DEFAULT = 100;
 export const LAN_FREE_DEFAULT = true;
 // 孩子网络状态显示：连着这个孩子 WiFi 的手机打开本地状态页时看到什么。detail 详细（状态、还能用多久、今天用了多少、规则），simple 极简（只有开放还是限速）
 export const KID_VIEWS = ['detail', 'simple'], KID_VIEW_DEFAULT = 'detail';
-// 放行加密 DNS（allowDoh）：默认放行——代理软件、浏览器安全 DNS 照常能用；孩子自己改 DNS 绕过屏蔽名单时，家长关掉它（界面上叫「拦截加密 DNS」）
-export const ALLOW_DOH_DEFAULT = true;
+// 拦截加密 DNS（allowDoh）：默认 false（即默认开启拦截 DoT/DoH/HTTPDNS），避免手机或 App 绕过域名屏蔽名单
+export const ALLOW_DOH_DEFAULT = false;
 
 export function fromTemplate(tpl, key, name, ver) {
 	const t = TEMPLATES[tpl];
